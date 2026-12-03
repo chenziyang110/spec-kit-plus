@@ -3,9 +3,106 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 )
+
+// These are suggestions from the same project, not evidence, executable
+// actions, or new completion requirements. Do's frozen checks remain the
+// only execution gates. Do not take a Learning lock or write a review entry.
+func doAddDeliveryGuidance(root string, definition PlaybookDefinition, data map[string]any) {
+	service := learningService{projectRoot: root}
+	paths, err := service.paths()
+	if err != nil {
+		return
+	}
+	// Ordinary Do work must not wait on an unexpectedly large or redirected
+	// Learning store merely to read optional guidance.
+	var totalBytes int64
+	for _, path := range []string{paths.candidates, paths.confirmedLearnings, paths.projectRules, paths.learningIndex} {
+		info, err := os.Lstat(path)
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil || !info.Mode().IsRegular() {
+			return
+		}
+		totalBytes += info.Size()
+	}
+	if totalBytes == 0 || totalBytes > 8*1024*1024 {
+		return
+	}
+	policy, warnings, _ := service.loadLearningPolicy(false)
+	if len(warnings) > 0 {
+		return
+	}
+	catalog, _, err := service.catalogWithPolicy(policy)
+	if err != nil {
+		return
+	}
+	context := sanitizeLearningContextsWithPolicy(map[string][]string{
+		"entrypoints": {definition.Operation}, "operation_owners": {definition.Owner}, "components": {definition.Target},
+	}, policy)
+	proofContext := map[string][]string{"entrypoints": context["entrypoints"], "operation_owners": context["operation_owners"]}
+	if component, err := learningApplicabilityRelative(definition.Target, policy); err == nil {
+		if componentPath, err := secureProjectPath(root, component); err == nil {
+			if info, err := os.Stat(componentPath); err == nil && info.IsDir() {
+				proofContext["components"] = []string{component}
+			}
+		}
+	}
+	cards := []map[string]any{}
+	for _, item := range catalog {
+		entry := item.entry
+		typ := stringFromAny(entry["learning_type"])
+		if (typ != "project_constraint" && typ != "user_preference") || !learningEntryRelevantToCommand(entry, "sp-do") {
+			continue
+		}
+		if !learningHighestSignal(entry) && item.sourceLayer == "candidate" {
+			continue
+		}
+		facets := anyFacets(entry["facets"])
+		match := learningContextMatch(entry, context)
+		matched := mapStringAny(match["matched_facets"])
+		if (len(facets["entrypoints"]) > 0 && len(anyStringSlice(matched["entrypoints"])) == 0) ||
+			(len(facets["operation_owners"]) > 0 && len(anyStringSlice(matched["operation_owners"])) == 0) ||
+			(len(facets["components"]) > 0 && len(anyStringSlice(matched["components"])) == 0) {
+			continue
+		}
+		ref := stringFromAny(entry["recurrence_key"])
+		globalProcedure := learningProjectProcedure(entry) && entry["applicability_binding"] == nil
+		if intFromAny(match["matched_dimensions"]) == 0 && !globalProcedure && !learningContainsString(definition.LearningRefs, ref) {
+			continue
+		}
+		// Metadata recall must not hash a potentially large source closure
+		// before running the task. An explicit show performs those checks.
+		applicability := service.catalogLearningApplicability(item, entry, proofContext, policy, learningAdvisoryRead)
+		if applicability["state"] == "rejected" {
+			continue
+		}
+		card := learningSummaryCard(item.indexEntry, entry, item.sourceLayer, "sp-do", match, false, true)
+		card["type"] = typ
+		card["applicability"] = compactLearningApplicability(applicability)
+		card["show_argv"] = append([]any{"specify-runtime", "learning", "show", "--ref", ref}, append(learningContextArgv(proofContext), "--format", "json")...)
+		cards = append(cards, card)
+	}
+	sortLearningCards(cards)
+	guidance := []any{}
+	for _, card := range takeLearningCards(cards, 5) {
+		status := "advisory"
+		if !learningCardStable(card) || mapStringAny(card["applicability"])["applicable"] != true {
+			status = "needs_confirmation"
+		}
+		guidance = append(guidance, sanitizeLearningProjection(map[string]any{
+			"ref": card["ref"], "type": card["type"], "summary": card["summary"], "action": card["action"],
+			"status": status, "applicability": card["applicability"], "show_argv": card["show_argv"],
+		}))
+	}
+	if len(guidance) > 0 {
+		data["delivery_guidance"] = guidance
+	}
+}
 
 // Learning registers its exact planned files with the existing Do Work before
 // creating a lock, a seed, an index, or a detail. No directory-wide exemption is

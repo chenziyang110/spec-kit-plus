@@ -20,6 +20,7 @@ type doCompleteInput struct {
 // Preparing never starts Work or takes a write lock. The returned template is
 // still checked by start against the live method, sources, scopes, and owner.
 func doPrepare(root string, input doStartInput) (map[string]any, error) {
+	compact := input.Command != nil
 	var err error
 	input, err = doExpandCommand(root, input)
 	if err != nil {
@@ -69,6 +70,15 @@ func doPrepare(root string, input doStartInput) (map[string]any, error) {
 		return nil, err
 	}
 	input.Parameters = parameters
+	if compact {
+		input, err = doBindCompactMethod(root, input)
+		if err != nil {
+			return nil, err
+		}
+		if input.MethodBinding != nil {
+			resolved = input.Definition // A compact method has no template parameters.
+		}
+	}
 	if input.MethodBinding != nil && input.MethodBinding.ID != playbookID(resolved) {
 		return nil, fmt.Errorf("method binding belongs to a different operation identity")
 	}
@@ -127,6 +137,7 @@ func doPrepare(root string, input doStartInput) (map[string]any, error) {
 		}
 	}
 	data := map[string]any{"start_input": input, "definition_digest": definitionDigest, "method_digest": methodDigest, "source_fingerprint": fingerprint, "start_argv": []string{"specify-runtime", "do", "start", "--input-json", "-", "--format", "json"}}
+	doAddDeliveryGuidance(root, resolved, data)
 	if len(resolved.ExternalInputs) > 0 {
 		data["protected_inputs"] = map[string]any{"bindings": resolved.ExternalInputs, "ready": true, "persistence": "binding names, environment names and digests only; no resolved paths or contents", "execution": "use do next protected_execution with the bundled protected process helper; child output is discarded"}
 	}
@@ -294,6 +305,9 @@ func doNext(root string, session DoSession) (map[string]any, error) {
 	data["ready"], data["running"], data["blocked"] = ready, running, blocked
 	if len(ready) == 0 && len(running) == 0 && len(blocked) == 0 {
 		validation := doValidate(root, session, true)
+		if validation.Status == "passed" || validation.sourceCloseoutReady {
+			doAddDeliveryGuidance(root, session.Definition, data)
+		}
 		if validation.Status == "passed" {
 			data["complete_ready"] = true
 			for key, value := range doCompletePacket(session) {
@@ -354,6 +368,9 @@ func doComplete(root, id string, input doCompleteInput, profiles ...*doTimings) 
 	publication, err := updatePlaybook(root, request)
 	publicationTiming()
 	if err != nil {
+		if _, conflict := err.(*playbookRevisionConflict); conflict {
+			return session, fmt.Errorf("execution passed; knowledge remains pending, inspect the current method before retrying: %w", err)
+		}
 		return session, fmt.Errorf("execution passed; knowledge remains pending, retry complete: %w", err)
 	}
 	raw, err := json.Marshal(publication["knowledge_receipt"])

@@ -45,6 +45,15 @@ reruns the build as a default check. Pass the returned canonical `start_input`
 unchanged to `do start`, then execute through the normal native tool packets.
 Complete saves the method only after actual execution and verification.
 
+The default compact method variant depends on the script, arguments and checks,
+not on how the user words the goal. Use optional `command.target` and
+`command.variant` for meaningful identities such as `desktop` / `test-server`.
+For a saved method, prefer lookup and its exact `method_binding`. An identical
+compact contract can reuse the existing revision; a changed contract with the
+same explicit identity returns `method_conflict` and the current revision,
+base digest and inspection command. Do not copy the digest to replace an
+unrelated method. Legacy methods are still discoverable by ID or lookup.
+
 For fixed `powershell.exe` or `pwsh` `-File` scripts, bind whole argv data items
 after the script on later reuse, for example `"-ver", "{{param:revision}}"`.
 The executable, host options, project script and cwd stay fixed. Do not use
@@ -112,9 +121,12 @@ not create another generic lesson or repeat the whole guide.
 
 ## Progressive disclosure
 
-1. Start with `learning start --command sp-do` and a bounded `playbook find`.
-   Narrow candidates using the observed operation, target, toolchain context and
-   actual parameter values.
+1. On reuse, start with a bounded `playbook find`. Narrow candidates using
+   the observed operation, target, toolchain and actual parameter values.
+   For a known pitfall or constraint, use
+   `learning start --command sp-do --query "QA report" --operation package`.
+   Use `--operation` when the Learning has the corresponding recorded
+   `entrypoint` facet. Use `learning list` to page past the compact start view.
 2. Read the selected summary and source references. Follow its pinned `show_argv`
    and expand only the needed steps, checks or evidence section.
 3. Inspect current scripts/configuration and prerequisites. A previous success
@@ -125,17 +137,25 @@ not create another generic lesson or repeat the whole guide.
 
 `playbook find` defaults to five cards and supports at most twenty per page with
 a continuation cursor. It matches normalized words, canonical operation names
-and explicit aliases, including multilingual aliases. Applicability filters use
-observed context. Missing or incompatible context and changed source fingerprints
-remain visible. No embedding service or new database is required.
+and explicit aliases, including multilingual aliases. A candidate whose shell
+or toolchain is unknown stays visible as `needs_context`; explicit conflicts
+are excluded. Confirm the missing context before prepare/start, which still
+reject incomplete or incompatible bindings. No embedding service is required.
 
 Identity is derived from operation, target, owner and variant. A changed title
 does not create a new identity. Use separate variants for incompatible modes.
-Current verified methods take precedence over proposals; a first-use proposal is
-also discoverable, clearly unverified and pinned by its digest when expanded.
-An existing method's summary exposes one pending proposal based on its current
-digest, with an exact expansion command. Select and verify that candidate during
-a later invocation before promoting the improvement.
+Current verified methods take precedence over proposals. `playbook show --id`
+can show an unverified standalone proposal when no verified method exists.
+Find and show expose a verified method's `pending_proposal` for the current
+base. Open its exact digest, then verify it in a later invocation before
+publishing. If an old proposal is excluded, use `proposal_diagnostics` to
+identify the proposal and the failed constraint. Reads never publish proposals.
+
+`do prepare` and closeout `do next` may include compact `delivery_guidance`
+from the current project's Learning. Confirm any `needs_confirmation` notes.
+Applicable guidance is still advice, not proof, authority or a passed check.
+Turn a real delivery requirement into a check before starting the affected
+work; do not invent a passing receipt at closeout.
 
 ## Execution and persistence lifecycle
 
@@ -419,8 +439,19 @@ cannot supersede current verified guidance.
 
 These are project-local records preserved by installation and repair. They imply
 no automatic export, public publication, rule promotion or retention deletion.
-Follow project version-control policy when sharing methods; `.specify/` is
-ignored by this source repository.
+For an approved team SOP, share a reviewed, sanitized procedure or template
+through the team's version-controlled guidance. Validate its definition in
+the destination repo, record it as an unverified proposal and verify against
+that repo's own scripts and outputs. Capture applicable Learning guidance in
+the destination separately. Do not copy session receipts or merge repositories'
+runtime stores; `.specify/` is ignored by this source repository.
+
+Keep `source_files` limited to actual script, configuration and verification
+dependencies. Do not add `AGENTS.md` or `README.md` simply because the agent
+read them; explicitly declared dependencies still affect verification.
+Windows snapshots record each existing source using its on-disk spelling.
+Old sessions with duplicate-case source keys are not rewritten; if their
+evidence no longer matches, verify the affected action again.
 
 ## Failure, interruption and recovery
 

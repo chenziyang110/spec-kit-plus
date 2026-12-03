@@ -251,7 +251,28 @@ func sanitizeLearningApplicabilityWithPolicy(entry map[string]any, policy learni
 	}
 }
 
-func (service learningService) checkLearningApplicability(entry map[string]any, context map[string][]string, policy learningPolicy) map[string]any {
+func learningProjectProcedure(entry map[string]any) bool {
+	typ := stringFromAny(entry["learning_type"])
+	if (typ != "project_constraint" && typ != "user_preference") || entry["default_scope"] != "global" ||
+		!learningContainsString(anyStringSlice(entry["learning_value_reason_codes"]), "explicit_capture") || entry["applicability_history"] != nil {
+		return false
+	}
+	// An unbound project procedure can be scoped to an operation. Source,
+	// owner or other evidence-dependent facets are not project-wide facts.
+	for key, values := range anyFacets(entry["facets"]) {
+		if key != "entrypoints" && len(values) > 0 {
+			return false
+		}
+	}
+	return true
+}
+
+type learningApplicabilityMode int
+
+const learningAdvisoryRead learningApplicabilityMode = 1
+
+func (service learningService) checkLearningApplicability(entry map[string]any, context map[string][]string, policy learningPolicy, mode ...learningApplicabilityMode) map[string]any {
+	advisory := len(mode) > 0 && mode[0] == learningAdvisoryRead
 	reasons := []string{}
 	checks := []any{}
 	state := "applicable"
@@ -264,14 +285,34 @@ func (service learningService) checkLearningApplicability(entry map[string]any, 
 	raw, present := entry["applicability_binding"]
 	binding, valid := decodeLearningApplicabilityBinding(raw)
 	if !present {
-		add("binding_missing", "degraded")
+		if !learningProjectProcedure(entry) || len(context["constraint_files"]) > 0 {
+			add("binding_missing", "degraded")
+		} else if operations := anyFacets(entry["facets"])["entrypoints"]; len(operations) > 0 {
+			current := context["entrypoints"]
+			switch {
+			case len(current) != 1:
+				add("task_operation_missing_or_ambiguous", "degraded")
+			case !learningContainsFold(operations, current[0]):
+				add("operation_mismatch", "rejected")
+			default:
+				reasons = append(reasons, "project_scope_procedure")
+			}
+		} else {
+			reasons = append(reasons, "project_scope_procedure")
+		}
 	} else if !valid {
 		add("binding_invalid", "degraded")
 	}
 	if mapStringAny(entry["applicability_history"])["component_conflict"] == true {
 		add("recurrence_component_conflict", "rejected")
 	}
-	if valid {
+	if valid && advisory {
+		add("live_source_check_required", "degraded")
+		if components := context["components"]; len(components) > 0 && (len(components) != 1 || components[0] != binding.Component) {
+			add("component_mismatch", "rejected")
+		}
+	}
+	if valid && !advisory {
 		component, err := learningApplicabilityRelative(binding.Component, policy)
 		componentPath, pathErr := secureProjectPath(service.projectRoot, component)
 		info, statErr := os.Stat(componentPath)
@@ -328,6 +369,10 @@ func (service learningService) checkLearningApplicability(entry map[string]any, 
 		}
 	}
 	requestedCounterevidence := uniqueSortedTrimmed(context["counterevidence_files"])
+	if advisory && len(requestedCounterevidence) > 0 {
+		add("live_source_check_required", "degraded")
+		requestedCounterevidence = nil
+	}
 	if len(requestedCounterevidence) > 32 {
 		add("task_counterevidence_limit_exceeded", "degraded")
 		requestedCounterevidence = requestedCounterevidence[:32]
@@ -382,8 +427,8 @@ func rejectLearningApplicability(proof map[string]any, reason string) {
 
 // Candidate annotations and expanded details may carry a different entry from
 // the winning lifecycle layer. Every read must also honor that catalog join.
-func (service learningService) catalogLearningApplicability(item learningCatalogItem, entry map[string]any, context map[string][]string, policy learningPolicy) map[string]any {
-	proof := service.checkLearningApplicability(firstNonNilLearningEntry(entry, item.indexEntry), context, policy)
+func (service learningService) catalogLearningApplicability(item learningCatalogItem, entry map[string]any, context map[string][]string, policy learningPolicy, mode ...learningApplicabilityMode) map[string]any {
+	proof := service.checkLearningApplicability(firstNonNilLearningEntry(entry, item.indexEntry), context, policy, mode...)
 	if entry == nil || item.entry == nil {
 		degradeLearningApplicability(proof, "record_evidence_missing")
 	} else if !learningApplicabilityProjectionMatches(entry, item.indexEntry) || !learningApplicabilityProjectionMatches(entry, item.entry) {

@@ -117,7 +117,7 @@ func playbookContextInputSchema() map[string]any {
 func playbookFindInputSchema() map[string]any {
 	return map[string]any{
 		"type": "object", "additionalProperties": false,
-		"description": "CLI filters are flags; context is one structured --context-json value. OS/arch default to the runtime host and may be supplied as explicit search filters.",
+		"description": "CLI filters are flags; context is one structured --context-json value. OS/arch default to the runtime host. Omitted shell/toolchain values keep discovery candidates visible with needs_context; an explicit mismatch excludes them. Supply the real context for prepare or start.",
 		"properties": map[string]any{
 			"query": map[string]any{"type": "string", "maxLength": 2048},
 			"rank":  doSchemaEnum("relevance", "observed"), "parameters": map[string]any{"type": "object", "maxProperties": 32, "additionalProperties": playbookSchemaString(4096)},
@@ -130,7 +130,7 @@ func playbookFindInputSchema() map[string]any {
 }
 
 func playbookShowInputSchema() map[string]any {
-	return map[string]any{"type": "object", "additionalProperties": false, "required": []string{"id"}, "properties": map[string]any{
+	return map[string]any{"type": "object", "additionalProperties": false, "description": "Without an explicit revision or proposal digest, show prefers the current verified revision. If none exists, it can show the latest standalone unverified proposal; expansion commands pin its exact digest.", "required": []string{"id"}, "properties": map[string]any{
 		"id":              map[string]any{"type": "string", "pattern": playbookIDPattern.String()},
 		"section":         map[string]any{"enum": []string{"summary", "steps", "checks", "evidence", "recovery", "all"}, "default": "summary"},
 		"revision":        map[string]any{"type": "integer", "minimum": 1, "maximum": 999999},

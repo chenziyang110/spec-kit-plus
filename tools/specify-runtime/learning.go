@@ -114,7 +114,7 @@ func (service learningService) run(args []string) (Envelope, error) {
 	command := args[0]
 	switch command {
 	case "start":
-		data, err := service.start(optionValue(args, "--command", ""), parseLearningContexts(optionValues(args, "--context")))
+		data, err := service.start(optionValue(args, "--command", ""), optionValue(args, "--query", ""), optionValue(args, "--operation", ""), parseLearningContexts(optionValues(args, "--context")))
 		return learningDataEnvelope("learning start completed", data), err
 	case "list":
 		cursor, _ := strconv.Atoi(optionValue(args, "--cursor", "0"))
@@ -124,6 +124,7 @@ func (service learningService) run(args []string) (Envelope, error) {
 			learningType: optionValue(args, "--type", ""),
 			status:       optionValue(args, "--status", ""),
 			query:        optionValue(args, "--query", ""),
+			operation:    optionValue(args, "--operation", ""),
 			context:      parseLearningContexts(optionValues(args, "--context")),
 			cursor:       cursor,
 			limit:        limit,
@@ -188,11 +189,11 @@ func learningDataEnvelope(summary string, data map[string]any) Envelope {
 }
 
 type learningListRequest struct {
-	commandName, learningType, status, query string
-	context                                  map[string][]string
-	cursor, limit                            int
-	includeAll                               bool
-	startMode                                bool
+	commandName, learningType, status, query, operation string
+	context                                             map[string][]string
+	cursor, limit                                       int
+	includeAll                                          bool
+	startMode                                           bool
 }
 
 type learningCaptureRequest struct {
@@ -296,7 +297,7 @@ func (service learningService) ensureFiles(paths learningPaths, includeRuntime b
 	return nil
 }
 
-func (service learningService) start(commandName string, context map[string][]string) (map[string]any, error) {
+func (service learningService) start(commandName, query, operation string, context map[string][]string) (map[string]any, error) {
 	paths, err := service.paths()
 	if err != nil {
 		return nil, err
@@ -308,9 +309,14 @@ func (service learningService) start(commandName string, context map[string][]st
 	policy, _, _ := service.loadLearningPolicy(false)
 	normalized = safeLearningCommandProjection(normalized, policy)
 	context = sanitizeLearningContextsWithPolicy(context, policy)
-	list, err := service.list(learningListRequest{commandName: normalized, context: context, limit: 20, startMode: true})
+	list, err := service.list(learningListRequest{commandName: normalized, query: query, operation: operation, context: context, limit: 20, startMode: true})
 	if err != nil {
 		return nil, err
+	}
+	filters := mapStringAny(list["filters"])
+	query, operation = stringFromAny(filters["query"]), stringFromAny(filters["operation"])
+	if operation != "" {
+		context["entrypoints"] = []string{operation}
 	}
 	candidates := readLearningEntriesIfPresent(paths.candidates)
 	catalog, catalogWarnings, err := service.catalogWithPolicy(policy)
@@ -325,7 +331,7 @@ func (service learningService) start(commandName string, context map[string][]st
 	needsConfirmation := []any{}
 	for _, entry := range candidates {
 		entry = applyLearningAssessment(sanitizeLearningEntryWithPolicy(entry, policy), "")
-		if !learningEntryRelevantToCommand(entry, normalized) {
+		if !learningEntryRelevantToCommand(entry, normalized) || !learningRecallMatches(entry, query, operation) {
 			continue
 		}
 		item := catalogByKey[stringFromAny(entry["recurrence_key"])]
@@ -352,8 +358,13 @@ func (service learningService) start(commandName string, context map[string][]st
 	if len(context) > 0 {
 		payload["task_context"] = context
 	}
+	if query != "" || operation != "" {
+		payload["filters"] = filters
+	}
 	return sanitizeLearningProjection(payload), nil
 }
+
+var learningOperationPattern = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,63}$`)
 
 func (service learningService) list(request learningListRequest) (map[string]any, error) {
 	policy, policyWarnings, _ := service.loadLearningPolicy(false)
@@ -378,6 +389,13 @@ func (service learningService) list(request learningListRequest) (map[string]any
 	if normalizedStatus != "" && !learningStatuses[normalizedStatus] && normalizedStatus != "indexed" {
 		return nil, fmt.Errorf("unsupported learning status %q", request.status)
 	}
+	operation := strings.ToLower(strings.TrimSpace(request.operation))
+	if operation != "" {
+		if !learningOperationPattern.MatchString(operation) || redactLearningReferenceTextWithPolicy(operation, policy).text != operation {
+			return nil, fmt.Errorf("operation must be a safe name such as package or test")
+		}
+		request.context["entrypoints"] = []string{operation}
+	}
 	if request.cursor < 0 {
 		request.cursor = 0
 	}
@@ -393,8 +411,7 @@ func (service learningService) list(request learningListRequest) (map[string]any
 		return nil, err
 	}
 	warnings = append(policyWarnings, warnings...)
-	safeQuery := redactLearningTextWithPolicy(request.query, policy).text
-	query := strings.ToLower(strings.TrimSpace(safeQuery))
+	safeQuery := strings.TrimSpace(redactLearningTextWithPolicy(request.query, policy).text)
 	cards := []map[string]any{}
 	for _, item := range catalog {
 		indexEntry := item.indexEntry
@@ -420,7 +437,7 @@ func (service learningService) list(request learningListRequest) (map[string]any
 		if normalizedStatus != "" && status != normalizedStatus {
 			continue
 		}
-		if query != "" && !strings.Contains(strings.ToLower(learningSearchText(indexEntry)), query) {
+		if !learningRecallMatches(firstNonNilLearningEntry(entry, indexEntry), safeQuery, operation) {
 			continue
 		}
 		card := learningSummaryCard(indexEntry, entry, item.sourceLayer, normalizedCommand, contextMatch, crossCommand, len(request.context) > 0)
@@ -449,9 +466,7 @@ func (service learningService) list(request learningListRequest) (map[string]any
 		page = cards[request.cursor:end]
 	}
 	for _, card := range page {
-		delete(card, "_source_command")
-		delete(card, "_recurrence_family")
-		delete(card, "_learning_value_tier")
+		stripLearningRankFields(card)
 	}
 	var nextCursor any
 	var nextArgv any
@@ -469,6 +484,9 @@ func (service learningService) list(request learningListRequest) (map[string]any
 		}
 		if safeQuery != "" {
 			next = append(next, "--query", safeQuery)
+		}
+		if operation != "" {
+			next = append(next, "--operation", operation)
 		}
 		next = append(next, learningContextArgv(request.context)...)
 		cursorArg := end
@@ -501,6 +519,9 @@ func (service learningService) list(request learningListRequest) (map[string]any
 	}
 	if safeQuery != "" {
 		payload["filters"].(map[string]any)["query"] = safeQuery
+	}
+	if operation != "" {
+		payload["filters"].(map[string]any)["operation"] = operation
 	}
 	if len(request.context) > 0 {
 		payload["task_context"] = request.context
@@ -2076,6 +2097,12 @@ func learningSummaryCard(indexEntry, entry map[string]any, sourceLayer, command 
 	}
 	ref := stringFromAny(indexEntry["recurrence_key"])
 	card := map[string]any{"ref": indexEntry["recurrence_key"], "summary": summary, "action": action, "type": indexEntry["learning_type"], "status": status, "signal": indexEntry["signal_strength"], "occurrences": indexEntry["occurrence_count"], "applies_to": indexEntry["applies_to"], "trigger_signals": indexEntry["trigger_signals"], "source_layer": sourceLayer, "sensitivity": sensitivity, "redaction_labels": stringsToAny(redactionLabels), "show_argv": []any{"specify-runtime", "learning", "show", "--ref", indexEntry["recurrence_key"], "--format", "json"}, "_source_command": indexEntry["source_command"], "_recurrence_family": learningRecurrenceFamily(stringFromAny(indexEntry["learning_type"]), ref), "_learning_value_tier": assessmentEntry["learning_value_tier"]}
+	if command != "" && !crossCommand {
+		card["_command_breadth"] = len(uniqueSortedTrimmed(anyStringSlice(indexEntry["applies_to"])))
+	}
+	if lastSeen, err := time.Parse(time.RFC3339Nano, stringFromAny(indexEntry["last_seen"])); err == nil {
+		card["_last_seen"] = lastSeen
+	}
 	if assessment := learningAssessmentProjection(assessmentEntry); assessment != nil {
 		card["assessment"] = assessment
 	}
@@ -2128,13 +2155,18 @@ func learningContextAllowsCrossCommand(match map[string]any) bool {
 }
 
 func learningSearchText(indexEntry map[string]any) string {
-	parts := []string{stringFromAny(indexEntry["recurrence_key"]), stringFromAny(indexEntry["problem"]), stringFromAny(indexEntry["lesson"]), stringFromAny(indexEntry["learning_type"])}
+	parts := []string{stringFromAny(indexEntry["recurrence_key"]), stringFromAny(indexEntry["summary"]), stringFromAny(indexEntry["problem"]), firstString(stringFromAny(indexEntry["lesson"]), stringFromAny(indexEntry["recommended_action"])), stringFromAny(indexEntry["learning_type"])}
 	parts = append(parts, anyStringSlice(indexEntry["trigger_signals"])...)
 	parts = append(parts, anyStringSlice(indexEntry["applies_to"])...)
 	for _, values := range anyFacets(indexEntry["facets"]) {
 		parts = append(parts, values...)
 	}
 	return strings.Join(parts, " ")
+}
+
+func learningRecallMatches(entry map[string]any, query, operation string) bool {
+	return (operation == "" || learningContainsFold(anyFacets(entry["facets"])["entrypoints"], operation)) &&
+		(query == "" || strings.Contains(strings.ToLower(learningSearchText(entry)), strings.ToLower(query)))
 }
 
 func validateLearningIndexEntry(entry map[string]any) error {

@@ -1,6 +1,9 @@
 package main
 
-import "sort"
+import (
+	"sort"
+	"time"
+)
 
 func sortLearningCards(cards []map[string]any) {
 	sort.SliceStable(cards, func(i, j int) bool {
@@ -23,6 +26,10 @@ func sortLearningCards(cards []map[string]any) {
 		if learningCardStable(left) != learningCardStable(right) {
 			return learningCardStable(left)
 		}
+		leftBreadth, rightBreadth := intFromAny(left["_command_breadth"]), intFromAny(right["_command_breadth"])
+		if leftBreadth != rightBreadth {
+			return leftBreadth > 0 && (rightBreadth == 0 || leftBreadth < rightBreadth)
+		}
 		if learningValueRank(stringFromAny(left["_learning_value_tier"])) != learningValueRank(stringFromAny(right["_learning_value_tier"])) {
 			return learningValueRank(stringFromAny(left["_learning_value_tier"])) < learningValueRank(stringFromAny(right["_learning_value_tier"]))
 		}
@@ -31,8 +38,19 @@ func sortLearningCards(cards []map[string]any) {
 		if leftSignalOccurrence != rightSignalOccurrence {
 			return leftSignalOccurrence < rightSignalOccurrence
 		}
+		leftSeen, _ := left["_last_seen"].(time.Time)
+		rightSeen, _ := right["_last_seen"].(time.Time)
+		if !leftSeen.Equal(rightSeen) {
+			return leftSeen.After(rightSeen)
+		}
 		return stringFromAny(left["ref"]) < stringFromAny(right["ref"])
 	})
+}
+
+func stripLearningRankFields(card map[string]any) {
+	for _, key := range []string{"_source_command", "_recurrence_family", "_learning_value_tier", "_command_breadth", "_last_seen"} {
+		delete(card, key)
+	}
 }
 
 func learningStartQuotaCards(cards []map[string]any, stableQuota, candidateQuota int) []map[string]any {

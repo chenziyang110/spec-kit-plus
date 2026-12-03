@@ -31,6 +31,11 @@ only needed `steps`, `checks`, `evidence`, or the complete selected definition
 when freezing requires it. Preserve exact ID, revision, and content digest.
 Do not rank title resemblance above incompatible prerequisites or source drift.
 
+Missing shell/toolchain facts can return a `needs_context` candidate. Confirm
+those facts before prepare/start. Use optional compact `target` and `variant`
+for stable product profiles. A `method_conflict` identifies the exact verified
+revision; do not copy its digest to overwrite a different workflow.
+
 Keep default relevance retrieval unless comparable observations help choose a
 route. `--rank observed` scans sessions and compares first-pass reliability
 before tool cost only within equal relevance and equivalent task, actual
@@ -66,6 +71,10 @@ verified base ID/revision/content digest in `method_binding`. This binds the
 publication compare-and-swap base; it conveys no success for the changed
 instance. Verify the candidate in the current session. A stale base requires
 explicit reconciliation and cannot silently retarget to a concurrent revision.
+Find also exposes the pending proposal; `show --id` can show a standalone
+proposal and `proposal_diagnostics` identifies excluded invalid proposals.
+Treat prepare/closeout `delivery_guidance` as Learning advice. Keep verified
+deliverables bound to explicit checks and observed results.
 
 Reinspect referenced scripts before native execution, including their side
 effects. Keep a bounded authorized source write scope separate from output

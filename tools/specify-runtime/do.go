@@ -307,6 +307,11 @@ func doErrorEnvelope(err error, id string, schemas ...string) Envelope {
 	if doIDPattern.MatchString(id) {
 		resume = "inspect the exact session and preserve prior attempts"
 	}
+	var conflict *playbookRevisionConflict
+	if errors.As(err, &conflict) {
+		env.Data["method_conflict"] = conflict.details()
+		resume = "inspect the current method before attempting to save or start another method; preserve any prior attempts"
+	}
 	env.Blockers = append(env.Blockers, map[string]any{"code": "do-operation-blocked", "owner": "agent", "cause": err.Error(), "resume_point": resume})
 	var inputError *playbookJSONInputError
 	if errors.As(err, &inputError) {
@@ -824,6 +829,17 @@ func doCaptureSourceAt(root string, definition PlaybookDefinition, workspace run
 	if err != nil {
 		return nil, "", "", nil, err
 	}
+	windowsKeys := make(map[string]string, len(sources))
+	sourceRoot := root
+	if runtime.GOOS == "windows" {
+		sourceRoot, err = secureProjectPath(root, ".")
+		if err != nil {
+			return nil, "", "", nil, err
+		}
+		for source := range sources {
+			windowsKeys[strings.ToLower(source)] = source
+		}
+	}
 	for _, scopes := range writeScopes {
 		for _, scope := range scopes {
 			target, err := secureProjectPath(root, scope)
@@ -831,10 +847,18 @@ func doCaptureSourceAt(root string, definition PlaybookDefinition, workspace run
 				return nil, "", "", nil, err
 			}
 			if _, err := os.Stat(target); os.IsNotExist(err) {
-				sources[scope] = doBytesDigest([]byte("missing owned source"))
+				if err := doSetSourceFingerprint(sources, windowsKeys, scope, doBytesDigest([]byte("missing owned source"))); err != nil {
+					return nil, "", "", nil, err
+				}
 				continue
 			} else if err != nil {
 				return nil, "", "", nil, err
+			}
+			if runtime.GOOS == "windows" {
+				target, err = doWindowsSourcePath(target)
+				if err != nil {
+					return nil, "", "", nil, err
+				}
 			}
 			err = filepath.WalkDir(target, func(file string, entry os.DirEntry, walkErr error) error {
 				if walkErr != nil {
@@ -843,7 +867,7 @@ func doCaptureSourceAt(root string, definition PlaybookDefinition, workspace run
 				if len(sources) > 512 {
 					return fmt.Errorf("owned source scope exceeds 512 files; narrow the operation")
 				}
-				rel, err := filepath.Rel(root, file)
+				rel, err := filepath.Rel(sourceRoot, file)
 				if err != nil {
 					return err
 				}
@@ -865,8 +889,7 @@ func doCaptureSourceAt(root string, definition PlaybookDefinition, workspace run
 				if err != nil {
 					return err
 				}
-				sources[rel] = doDigest(map[string]any{"bytes": doBytesDigest(raw), "mode": info.Mode().Perm()})
-				return nil
+				return doSetSourceFingerprint(sources, windowsKeys, rel, doDigest(map[string]any{"bytes": doBytesDigest(raw), "mode": info.Mode().Perm()}))
 			})
 			if err != nil {
 				return nil, "", "", nil, err
@@ -880,7 +903,7 @@ func doCaptureSourceAt(root string, definition PlaybookDefinition, workspace run
 	relevant := []string{}
 	for _, p := range workspace.DirtyPaths {
 		for source := range sources {
-			if p == source || strings.HasPrefix(p, source+"/") {
+			if doScopeContains([]string{source}, p) {
 				relevant = append(relevant, p)
 				break
 			}

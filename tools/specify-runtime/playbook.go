@@ -80,9 +80,17 @@ func runPlaybook(args []string, stdout io.Writer) int {
 		env.Blockers = append(env.Blockers, redactLearningTextWithPolicy(err.Error(), policy).text)
 		env.Data["error_code"] = "playbook-runtime-error"
 		env.Data["claim_ready"] = false
+		var conflict *playbookRevisionConflict
+		if errors.As(err, &conflict) {
+			env.Data["method_conflict"] = conflict.details()
+		}
 		var inputError *playbookJSONInputError
 		if errors.As(err, &inputError) {
 			env.Data["validation_errors"] = inputError.Issues
+		}
+		var proposalError *playbookNoValidProposalError
+		if errors.As(err, &proposalError) {
+			proposalError.notes.disclose(env.Data)
 		}
 		return writeEnvelope(stdout, env)
 	}
@@ -149,20 +157,20 @@ func findPlaybooks(root string, args []string) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	proposals, proposalWarnings, err := readPlaybookUnpublishedProposals(root)
+	proposals, proposalNotes, err := readPlaybookUnpublishedProposals(root)
 	if err != nil {
 		return nil, err
 	}
 	for _, proposal := range proposals {
 		documents = append(documents, PlaybookDocument{ID: proposal.ID, ContentDigest: proposal.DefinitionDigest, Status: "proposed", Definition: proposal.Definition})
 	}
-	warnings = append(warnings, proposalWarnings...)
 	warnings = uniqueSortedTrimmed(append(warnings, policyWarnings...))
 	type ranked struct {
-		document PlaybookDocument
-		score    int
-		source   string
-		observed playbookObservedProfile
+		document       PlaybookDocument
+		score          int
+		source         string
+		missingContext []string
+		observed       playbookObservedProfile
 	}
 	matches := []ranked{}
 	excludedContext := 0
@@ -178,7 +186,8 @@ func findPlaybooks(root string, args []string) (map[string]any, error) {
 		if query != "" && score == 0 {
 			continue
 		}
-		if len(playbookCompatibility(definition, context)) > 0 {
+		missingContext, excluded := playbookFindApplicability(definition, context)
+		if excluded {
 			excludedContext++
 			continue
 		}
@@ -186,10 +195,10 @@ func findPlaybooks(root string, args []string) (map[string]any, error) {
 		if document.Status == "verified" {
 			source = playbookSourceStatus(root, document)
 		}
-		if source == "matched_prior_validation" {
+		if source == "matched_prior_validation" && len(missingContext) == 0 {
 			score++
 		}
-		matches = append(matches, ranked{document: document, score: score, source: source})
+		matches = append(matches, ranked{document: document, score: score, source: source, missingContext: missingContext})
 	}
 	sort.SliceStable(matches, func(i, j int) bool {
 		if matches[i].score != matches[j].score {
@@ -236,9 +245,23 @@ func findPlaybooks(root string, args []string) (map[string]any, error) {
 	if cursor < total {
 		for _, match := range matches[cursor:end] {
 			card := playbookCard(match.document, match.source)
+			setPlaybookFindApplicability(card, match.missingContext)
 			if match.document.Status == "proposed" {
 				card["proposal_digest"] = match.document.ContentDigest
 				card["show_argv"] = playbookShowArgv(match.document.ID, "summary", 0, match.document.ContentDigest)
+			} else {
+				// Only read pending refinements for the displayed page. The
+				// verified revision and its existing show route remain pinned.
+				candidate, notes := readPlaybookLatestProposal(root, match.document.ID, match.document.ContentDigest)
+				proposalNotes.merge(notes)
+				if candidate.ID != "" {
+					missing, excluded := playbookFindApplicability(candidate.Definition, context)
+					if !excluded {
+						pending := playbookPendingProposalCard(candidate)
+						setPlaybookFindApplicability(pending, missing)
+						card["pending_proposal"] = pending
+					}
+				}
 			}
 			card["match_reason"] = "goal_alias_or_canonical_operation"
 			if rank == "observed" {
@@ -271,7 +294,32 @@ func findPlaybooks(root string, args []string) (map[string]any, error) {
 		argv = append(argv, "--cursor", strconv.Itoa(end), "--limit", strconv.Itoa(limit), "--format", "json")
 		nextArgv = argv
 	}
-	return map[string]any{"schema_version": playbookSchemaVersion, "read_only": true, "items": items, "pagination": map[string]any{"cursor": cursor, "limit": limit, "returned": len(items), "total": total, "next_cursor": nextCursor, "next_argv": nextArgv}, "excluded_by_applicability": excludedContext, "warnings": warnings, "rank": rank, "ranking_policy": "lexical relevance first; comparable observed reliability then tool cost within equal-score groups; insufficient timing samples keep their reliability-sorted positions", "metrics_scan": metricsScan, "live_verification_required": true, "claim_ready": false}, nil
+	data := map[string]any{"schema_version": playbookSchemaVersion, "read_only": true, "items": items, "pagination": map[string]any{"cursor": cursor, "limit": limit, "returned": len(items), "total": total, "next_cursor": nextCursor, "next_argv": nextArgv}, "excluded_by_applicability": excludedContext, "warnings": warnings, "rank": rank, "ranking_policy": "lexical relevance first; comparable observed reliability then tool cost within equal-score groups; insufficient timing samples keep their reliability-sorted positions", "metrics_scan": metricsScan, "live_verification_required": true, "claim_ready": false}
+	proposalNotes.disclose(data)
+	return data, nil
+}
+
+// Discovery may return candidates requiring more context; validation,
+// observation ranking, and Do's execution gates still require a match.
+func playbookFindApplicability(definition PlaybookDefinition, context map[string]string) ([]string, bool) {
+	var missing []string
+	for _, reason := range playbookCompatibility(definition, context) {
+		key, isMissing := strings.CutPrefix(reason, "context_missing:")
+		if !isMissing || (key != "shell" && !strings.HasPrefix(key, "toolchain.")) {
+			return nil, true
+		}
+		missing = append(missing, key)
+	}
+	return missing, false
+}
+
+func setPlaybookFindApplicability(card map[string]any, missing []string) {
+	card["applicability_status"] = "matched"
+	if len(missing) > 0 {
+		card["applicability_status"] = "needs_context"
+		card["missing_context"] = missing
+		card["requires_revalidation"] = true
+	}
 }
 
 func playbookMatchScore(definition PlaybookDefinition, query string) int {
@@ -314,6 +362,10 @@ func playbookShowArgv(id, section string, revision int, proposalDigest string) [
 	return append(argv, "--format", "json")
 }
 
+func playbookPendingProposalCard(candidate PlaybookProposal) map[string]any {
+	return map[string]any{"status": "proposed", "proposal_digest": candidate.DefinitionDigest, "base_digest": candidate.BaseDigest, "verification_required": true, "show_argv": playbookShowArgv(candidate.ID, "summary", 0, candidate.DefinitionDigest)}
+}
+
 func showPlaybook(root, id, section, rawRevision, proposalDigest string) (map[string]any, error) {
 	if section != "summary" && section != "steps" && section != "checks" && section != "evidence" && section != "recovery" && section != "all" {
 		return nil, fmt.Errorf("playbook_section_invalid")
@@ -331,13 +383,13 @@ func showPlaybook(root, id, section, rawRevision, proposalDigest string) (map[st
 	}
 	var document PlaybookDocument
 	var proposal *PlaybookProposal
+	var notes playbookProposalNotes
 	if proposalDigest != "" {
 		stored, err := readPlaybookProposal(root, id, proposalDigest)
 		if err != nil {
 			return nil, err
 		}
 		proposal = &stored
-		document = PlaybookDocument{ID: id, Status: "proposed", ContentDigest: proposalDigest, Definition: proposal.Definition}
 	} else if revision > 0 {
 		var err error
 		document, err = loadPlaybookRevision(root, id, revision)
@@ -348,11 +400,24 @@ func showPlaybook(root, id, section, rawRevision, proposalDigest string) (map[st
 		var err error
 		document, err = loadPlaybookDocument(root, id)
 		if err != nil {
-			return nil, err
+			if !os.IsNotExist(err) {
+				return nil, err
+			}
+			stored, scanned := readPlaybookLatestProposal(root, id, "")
+			if stored.ID == "" {
+				if len(scanned.warnings) > 0 {
+					return nil, &playbookNoValidProposalError{notes: scanned}
+				}
+				return nil, err
+			}
+			proposal, notes = &stored, scanned
 		}
 	}
 	sourceStatus := "unverified"
-	if proposal == nil {
+	if proposal != nil {
+		proposalDigest = proposal.DefinitionDigest
+		document = PlaybookDocument{ID: id, Status: "proposed", ContentDigest: proposalDigest, Definition: proposal.Definition}
+	} else {
 		sourceStatus = playbookSourceStatus(root, document)
 		revision = document.Revision
 	}
@@ -370,12 +435,10 @@ func showPlaybook(root, id, section, rawRevision, proposalDigest string) (map[st
 		}
 		data["expand_argv"] = expand
 		if proposal == nil {
-			candidate, warnings := readPlaybookLatestProposal(root, id, document.ContentDigest)
+			candidate, scanned := readPlaybookLatestProposal(root, id, document.ContentDigest)
+			notes.merge(scanned)
 			if candidate.ID != "" {
-				data["pending_proposal"] = map[string]any{"status": "proposed", "proposal_digest": candidate.DefinitionDigest, "base_digest": candidate.BaseDigest, "verification_required": true, "show_argv": playbookShowArgv(id, "summary", 0, candidate.DefinitionDigest)}
-			}
-			if len(warnings) > 0 {
-				data["warnings"] = warnings
+				data["pending_proposal"] = playbookPendingProposalCard(candidate)
 			}
 		}
 	case "steps":
@@ -409,6 +472,7 @@ func showPlaybook(root, id, section, rawRevision, proposalDigest string) (map[st
 		data["proposal_digest"] = proposalDigest
 		data["base_digest"] = proposal.BaseDigest
 	}
+	notes.disclose(data)
 	return data, nil
 }
 

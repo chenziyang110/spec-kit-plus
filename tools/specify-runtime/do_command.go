@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"os"
 	"reflect"
 	"strings"
 )
@@ -12,6 +13,8 @@ import (
 // by the ordinary start/next/record/complete protocol.
 type doCommandInput struct {
 	Operation      string                           `json:"operation"`
+	Target         string                           `json:"target,omitempty"`
+	Variant        string                           `json:"variant,omitempty"`
 	Cwd            string                           `json:"cwd,omitempty"`
 	Argv           []string                         `json:"argv"`
 	SourceWrites   []string                         `json:"source_writes,omitempty"`
@@ -74,8 +77,8 @@ func doExpandCommand(root string, input doStartInput) (doStartInput, error) {
 	}
 	input.Definition = PlaybookDefinition{
 		ExternalInputs: command.ExternalInputs,
-		Operation:      command.Operation, Target: "project-script", Owner: scripts[0],
-		Variant: "default", Title: input.Goal, Goal: input.Goal,
+		Operation:      command.Operation, Target: command.Target, Owner: scripts[0],
+		Variant: command.Variant, Title: input.Goal, Goal: input.Goal,
 		Aliases: []string{}, LearningRefs: []string{}, Applicability: map[string][]string{},
 		SourceFiles: scripts,
 		Steps: []PlaybookStep{{ID: "run", Purpose: input.Goal, Cwd: cwd,
@@ -84,7 +87,45 @@ func doExpandCommand(root string, input doStartInput) (doStartInput, error) {
 			SourceWrites: append([]string{}, command.SourceWrites...)}},
 		Checks: checks,
 	}
+	if input.Definition.Target == "" {
+		input.Definition.Target = "project-script"
+	}
+	if input.Definition.Variant == "" {
+		contract := input.Definition
+		contract.SourceFiles = append(append([]string{}, contract.SourceFiles...), input.SourceFiles...)
+		input.Definition.Variant = "command-" + doCommandContractDigest(contract)[:16]
+	}
 	input.Command = nil
+	return input, nil
+}
+
+// A change to the executable inputs or accepted result changes the default
+// identity, but restating the request does not. An explicit target/variant
+// can name a stable product/profile independently of its current arguments.
+func doCommandContractDigest(definition PlaybookDefinition) string {
+	contract := playbookNormalizeDefinition(definition)
+	contract.Title, contract.Goal = "", ""
+	for i := range contract.Steps {
+		contract.Steps[i].Purpose = ""
+	}
+	return doDigest(contract)
+}
+
+func doBindCompactMethod(root string, input doStartInput) (doStartInput, error) {
+	id := playbookID(input.Definition)
+	current, err := loadPlaybookDocument(root, id)
+	if os.IsNotExist(err) {
+		return input, nil
+	}
+	if err != nil {
+		return input, err
+	}
+	if doCommandContractDigest(current.Definition) != doCommandContractDigest(input.Definition) {
+		return input, newPlaybookRevisionConflict(current)
+	}
+	// Preserve the verified wording, revision and digest on exact reuse.
+	input.MethodBinding = &DoMethodBinding{ID: current.ID, Revision: current.Revision, ContentDigest: current.ContentDigest}
+	input.Definition, input.Goal = current.Definition, current.Definition.Goal
 	return input, nil
 }
 
@@ -106,6 +147,8 @@ func doCommandInputSchema() map[string]any {
 	}
 	schema := doSchemaObject(map[string]any{
 		"operation":       playbookDefinitionInputSchema()["properties"].(map[string]any)["operation"],
+		"target":          map[string]any{"type": "string", "minLength": 1, "maxLength": 128, "description": "Optional product or deliverable identity; defaults to project-script."},
+		"variant":         map[string]any{"type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$", "description": "Optional stable profile; otherwise the script, arguments and checks determine the variant."},
 		"cwd":             playbookActionSchema(false)["properties"].(map[string]any)["cwd"],
 		"argv":            map[string]any{"type": "array", "minItems": 1, "maxItems": 128, "items": map[string]any{"type": "string", "maxLength": 8192}},
 		"source_writes":   playbookSchemaStrings(0, 64),

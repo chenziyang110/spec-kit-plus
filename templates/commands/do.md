@@ -60,13 +60,18 @@ locate a triggered contract.
    Narrow operation, target, observed context, and actual parameters when known. Follow a matching
    card's `show_argv`, then only needed `expand_argv`. Compare applicability,
    prerequisites, toolchain, source/configuration evidence, and side effects
-   with the live project before choosing a revision. Use observed ranking only
+   with the live project before choosing a revision. For `needs_context`,
+   confirm the missing facts before prepare; a `pending_proposal` is unverified.
+   Use observed ranking only
    when comparable history can inform the choice; expand recovery only for a
    matching failure. Neither is a new success or permission to execute.
 4. Inspect `{{specify-subcmd:specify-runtime api show do.prepare --format json}}`
    and its schema once; reuse that contract for the same invocation. Prefer
    `command: {operation, argv, checks}` for an existing project script; cwd
-   defaults to `.`. Use literal current values on first execution. If the
+   defaults to `.`. Use optional `target`/`variant` for stable product profiles.
+   Inspect `method_conflict` instead of retrying or replacing a different method.
+   Consult `delivery_guidance` before freezing checks; confirm uncertain notes.
+   Guidance is not a result or new permission. If the
    pinned schema lacks this shortcut, use one minimal literal definition;
    do not repeatedly parameterize or redesign it. Otherwise prepare the selected template, actual parameters, context,
    and scope read-only; send its returned `start_input` unchanged to `do start`.

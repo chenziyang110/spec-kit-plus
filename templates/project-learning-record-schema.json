@@ -576,6 +576,11 @@
                 "string",
                 "null"
               ]
+            },
+            "operation": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+              "description": "Exact match against a recorded entrypoint facet."
             }
           },
           "additionalProperties": false
@@ -681,6 +686,9 @@
         },
         "read_only": {
           "const": true
+        },
+        "filters": {
+          "$ref": "#/$defs/summaryList/properties/filters"
         },
         "task_context": {
           "$ref": "#/$defs/learningContext"

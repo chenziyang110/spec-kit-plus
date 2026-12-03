@@ -29,6 +29,8 @@ verification. Exact component, source bytes, constraints and counterevidence
 must match; ranking facets, recurrence and graph freshness are not semantic proof.
 Rejected candidates are not promotion-ready, and confirmation notes preserve
 rejection reasons. Confirmation does not repair source drift.
+Treat `project_scope_procedure` as guidance from an explicit project
+preference or constraint, not source verification or an execution check.
 
 Reuse one Learning intake and cognition context capsule for an unchanged intake;
 do not restart them after each preparatory capability, artifact, script, or board
@@ -42,6 +44,9 @@ freshness checks; do not duplicate unchanged recall.
 3. If more summaries are needed, run `{{specify-subcmd:specify-runtime learning list --command <classic-command-name> --format json}}`. Use `--query`, `--type`, `--status`, `--cursor`, or `--all` only when needed.
 4. Run the selected card's `show_argv` for one Learning at a time. Do not expand every detail.
 5. Apply guidance only when its applicability and trigger signals match live evidence. Current repository evidence overrides stale Learning.
+
+`learning start` and `list` accept `--query` and `--operation`. Operation
+matches a recorded `entrypoint` facet.
 
 After minimal live inspection identifies a reused operation or changed entry
 point, run a contextual second pass from current code, tests, and task/contract

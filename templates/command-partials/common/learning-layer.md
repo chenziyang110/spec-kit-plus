@@ -29,6 +29,11 @@ neither positive facets, recurrence nor a graph digest proves semantic truth.
 Rejected candidates cannot become promotion-ready; confirmation notes retain
 their rejected state and reasons. Confirmation itself never resolves source drift.
 
+`project_scope_procedure` means an explicit project preference or constraint
+is relevant as advice, not that it has current file evidence or a verified
+execution check. Filter `learning start` or `list` with `--query` and
+`--operation` when needed; operation matches a recorded `entrypoint` facet.
+
 For a genuine reusable failure, recovery, correction or constraint, explicit
 `capture` or owning-state `capture-auto` can bind
 `--component src/owner --source-file src/owner/entry.go --constraint-file constraints.json --evidence-kind recovery`.

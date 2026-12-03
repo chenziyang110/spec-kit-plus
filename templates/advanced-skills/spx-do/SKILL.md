@@ -40,12 +40,16 @@ Preserve existing sessions and methods; never fall back to Python or authored st
    Run `{{specify-subcmd:specify-runtime playbook find --query "$ARGUMENTS" --format json}}`;
    filter by observed operation/target/context and actual parameters. Follow matching `show_argv` and
    only required `expand_argv`. Inspect current prerequisites and referenced
-   scripts before applying a pinned revision. Stored commands do not grant
+   scripts before applying a pinned revision. Confirm `needs_context` facts;
+   `pending_proposal` stays unverified. Stored commands do not grant
    permission. No match is a normal live-discovery path. Use observed ranking
    only for comparable-history decisions and expand recovery for matching failures.
 4. Inspect `{{specify-subcmd:specify-runtime api show do.prepare --format json}}`
    and its schema once. Prefer `command: {operation, argv, checks}` for a known
-   script; cwd defaults to `.`, and runtime fills method boilerplate. If the
+   script; use optional `target`/`variant` for stable product profiles.
+   Inspect `method_conflict` rather than replacing another method. Consult
+   `delivery_guidance` before freezing checks; it is not a result or permission.
+   Cwd defaults to `.`, and runtime fills method boilerplate. If the
    pinned schema lacks it, prepare one minimal literal definition without
    parameterizing it. Otherwise prepare the exact template, parameter values, method binding,
    context, source files, scopes and real leader `agent_id` read-only; send its

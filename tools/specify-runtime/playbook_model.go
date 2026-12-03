@@ -582,9 +582,18 @@ func playbookSourceFingerprint(root string, definition PlaybookDefinition) (map[
 		}
 	}
 	result := map[string]string{}
+	keys := map[string]string{}
 	sources = uniqueSortedTrimmed(sources)
 	if len(sources) > 192 {
 		return nil, fmt.Errorf("playbook_source_fingerprint_invalid")
+	}
+	sourceRoot := root
+	if runtime.GOOS == "windows" {
+		var err error
+		sourceRoot, err = secureProjectPath(root, ".")
+		if err != nil {
+			return nil, err
+		}
 	}
 	for _, source := range sources {
 		target, err := playbookSafePath(root, source, false)
@@ -595,13 +604,74 @@ func playbookSourceFingerprint(root string, definition PlaybookDefinition) (map[
 		if err != nil || !info.Mode().IsRegular() || info.Size() > 32*1024*1024 {
 			return nil, fmt.Errorf("playbook_source_missing_nonregular_or_oversized")
 		}
+		if runtime.GOOS == "windows" {
+			// Use the on-disk spelling, not the spelling supplied in argv or
+			// source_files. A single NTFS file may be named by both.
+			resolved, err := doWindowsSourcePath(target)
+			if err != nil {
+				return nil, err
+			}
+			relative, err := filepath.Rel(sourceRoot, resolved)
+			if err != nil {
+				return nil, fmt.Errorf("playbook_source_path_unavailable")
+			}
+			source = filepath.ToSlash(relative)
+			if result[source] != "" {
+				continue
+			}
+		}
 		raw, err := os.ReadFile(target)
 		if err != nil {
 			return nil, fmt.Errorf("playbook_source_unreadable")
 		}
-		result[source] = fileContentSHA256(raw)
+		if err := doSetSourceFingerprint(result, keys, source, fileContentSHA256(raw)); err != nil {
+			return nil, err
+		}
 	}
 	return result, nil
+}
+
+func doWindowsSourcePath(target string) (string, error) {
+	resolved, err := filepath.EvalSymlinks(target)
+	if err != nil || !strings.EqualFold(filepath.Clean(target), filepath.Clean(resolved)) {
+		return "", fmt.Errorf("playbook_source_path_unavailable")
+	}
+	return resolved, nil
+}
+
+func doSetSourceFingerprint(files, windowsKeys map[string]string, source, digest string) error {
+	if runtime.GOOS == "windows" {
+		key := strings.ToLower(source)
+		if existing, found := windowsKeys[key]; found && existing != source {
+			// A case-sensitive Windows directory can contain two distinct
+			// files with conflicting JSON property names. Never drop one.
+			return fmt.Errorf("playbook_source_paths_conflict_ignoring_case")
+		}
+		windowsKeys[key] = source
+	}
+	files[source] = digest
+	return nil
+}
+
+func playbookSameSourceFingerprint(current, previous map[string]string) bool {
+	if runtime.GOOS != "windows" || len(current) != len(previous) {
+		return false
+	}
+	// Old verified methods may store a single key in the caller's spelling.
+	// Recognize that representation without accepting extra aliases or
+	// changing the immutable evidence stored in the method.
+	folded := make(map[string]string, len(current))
+	for source, digest := range current {
+		folded[strings.ToLower(source)] = digest
+	}
+	for source, digest := range previous {
+		key := strings.ToLower(source)
+		if folded[key] != digest {
+			return false
+		}
+		delete(folded, key)
+	}
+	return len(folded) == 0
 }
 
 func playbookCompatibility(definition PlaybookDefinition, context map[string]string) []string {

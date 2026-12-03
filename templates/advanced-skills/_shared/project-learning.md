@@ -28,6 +28,11 @@ constraints. Facet ranking, recurrence and graph freshness are not semantic proo
 Rejected candidates are excluded from promotion-ready notes; confirmation notes
 retain rejection reasons. Explicit confirmation cannot repair changed sources.
 
+`project_scope_procedure` permits reading the explicit project guidance as
+advice, not as current source evidence or an execution check. Filter
+`learning start` or `list` with `--query` and `--operation` when needed;
+operation matches a recorded `entrypoint` facet.
+
 For every non-trivial workflow, run:
 
 ```text

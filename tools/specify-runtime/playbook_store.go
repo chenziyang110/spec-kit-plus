@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -20,6 +21,28 @@ type playbookUsage struct {
 	DefinitionDigest string                      `json:"definition_digest"`
 	SessionID        string                      `json:"session_id"`
 	Verification     DoPlaybookValidationReceipt `json:"verification"`
+}
+
+type playbookRevisionConflict struct {
+	id       string
+	revision int
+	digest   string
+}
+
+func newPlaybookRevisionConflict(current PlaybookDocument) *playbookRevisionConflict {
+	return &playbookRevisionConflict{id: current.ID, revision: current.Revision, digest: current.ContentDigest}
+}
+
+func (*playbookRevisionConflict) Error() string {
+	return "playbook_revision_conflict_reload_current"
+}
+
+func (conflict *playbookRevisionConflict) details() map[string]any {
+	return map[string]any{
+		"id": conflict.id, "current_revision": conflict.revision, "base_digest": conflict.digest,
+		"show_argv": playbookShowArgv(conflict.id, "summary", conflict.revision, ""),
+		"action":    "Inspect the current method. Use an explicit current method binding for deliberate reuse or a distinct target/variant for another operation; do not copy the digest just to overwrite it.",
+	}
 }
 
 type playbookIndexEntry struct {
@@ -223,7 +246,7 @@ func updatePlaybook(root string, request PlaybookUpdateRequest) (map[string]any,
 		if exists {
 			baseRevision = current.Revision
 			if request.BaseDigest == "" || request.BaseDigest != current.ContentDigest {
-				return nil, fmt.Errorf("playbook_revision_conflict_reload_current")
+				return nil, newPlaybookRevisionConflict(current)
 			}
 		} else if request.BaseDigest != "" {
 			return nil, fmt.Errorf("playbook_revision_conflict_expected_absent")
@@ -541,61 +564,150 @@ func readPlaybookProposal(root, id, digest string) (PlaybookProposal, error) {
 	return proposal, nil
 }
 
+type playbookProposalDiagnostic struct {
+	ID           string `json:"id"`
+	Digest       string `json:"proposal_digest"`
+	Reason       string `json:"reason"`
+	InstancePath string `json:"instance_path,omitempty"`
+}
+
+const playbookProposalDiagnosticLimit = 20
+
+type playbookProposalNotes struct {
+	warnings    []string
+	diagnostics []playbookProposalDiagnostic
+}
+
+func (notes *playbookProposalNotes) warn(code string) {
+	for _, existing := range notes.warnings {
+		if code == existing {
+			return
+		}
+	}
+	notes.warnings = append(notes.warnings, code)
+}
+
+func (notes *playbookProposalNotes) addDiagnostic(diagnostic playbookProposalDiagnostic) {
+	if len(notes.diagnostics) >= playbookProposalDiagnosticLimit {
+		notes.warn("playbook_proposal_diagnostics_truncated")
+		return
+	}
+	notes.diagnostics = append(notes.diagnostics, diagnostic)
+}
+
+func (notes *playbookProposalNotes) merge(other playbookProposalNotes) {
+	for _, warning := range other.warnings {
+		notes.warn(warning)
+	}
+	for _, diagnostic := range other.diagnostics {
+		notes.addDiagnostic(diagnostic)
+	}
+}
+
+func (notes playbookProposalNotes) disclose(data map[string]any) {
+	if len(notes.warnings) > 0 {
+		warnings, _ := data["warnings"].([]string)
+		data["warnings"] = uniqueSortedTrimmed(append(warnings, notes.warnings...))
+	}
+	if len(notes.diagnostics) > 0 {
+		data["proposal_diagnostics"] = notes.diagnostics
+	}
+}
+
+type playbookNoValidProposalError struct {
+	notes playbookProposalNotes
+}
+
+func (err *playbookNoValidProposalError) Error() string {
+	return "playbook_no_valid_current_or_proposed_definition"
+}
+
+var playbookProposalReasonPattern = regexp.MustCompile(`^playbook_[a-z][a-z0-9_]{0,95}$`)
+
+// Only schema field names and numeric positions may be returned here. Decoder
+// errors for legacy files can contain arbitrary property names and validators
+// can include local paths or values. Never echo the rejected payload.
+var playbookProposalSafePointer = regexp.MustCompile(`^/(?:schema_version|id|base_digest|definition_digest|created_at|change_summary|definition(?:/(?:operation|target|owner|variant|title|goal|aliases|applicability|source_files|learning_refs|parameters|external_inputs|(?:steps|checks)(?:/[0-9]{1,3}(?:/(?:cwd|argv(?:/[0-9]{1,3})?|script_ref|id|purpose|expected_result|kind|result_path|json_pointer|expected_json|side_effect|source_writes|depends_on|required))?)?))?)$`)
+
+func playbookProposalInvalidDiagnostic(id, digest string, err error) playbookProposalDiagnostic {
+	diagnostic := playbookProposalDiagnostic{ID: id, Digest: digest, Reason: "playbook_proposal_unreadable_or_invalid"}
+	raw := err.Error()
+	code, _, _ := strings.Cut(raw, ":")
+	if playbookProposalReasonPattern.MatchString(code) {
+		diagnostic.Reason = code
+	}
+	if _, location, found := strings.Cut(raw, "pointer="); found {
+		if fields := strings.Fields(location); len(fields) != 0 {
+			pointer := strings.TrimSuffix(fields[0], ":")
+			// Semantic checks operate on the definition, not its stored wrapper.
+			if diagnostic.Reason != "playbook_json_schema_invalid" {
+				pointer = "/definition" + pointer
+			}
+			if playbookProposalSafePointer.MatchString(pointer) {
+				diagnostic.InstancePath = pointer
+			}
+		}
+	}
+	return diagnostic
+}
+
 // A first attempt that could not establish success still leaves a discoverable
 // candidate. Current methods always win over their proposals; a corrupt current
 // document must not silently fall back to an unverified definition.
-func readPlaybookUnpublishedProposals(root string) ([]PlaybookProposal, []string, error) {
+func readPlaybookUnpublishedProposals(root string) ([]PlaybookProposal, playbookProposalNotes, error) {
+	var notes playbookProposalNotes
 	storePath, err := secureProjectPath(root, ".specify/playbooks")
 	if err != nil {
-		return nil, nil, fmt.Errorf("playbook_store_path_unsafe")
+		return nil, notes, fmt.Errorf("playbook_store_path_unsafe")
 	}
 	entries, err := os.ReadDir(storePath)
 	if os.IsNotExist(err) {
-		return []PlaybookProposal{}, []string{}, nil
+		return nil, notes, nil
 	}
 	if err != nil {
-		return nil, nil, err
+		return nil, notes, err
 	}
 	if len(entries) > 10000 {
-		return nil, nil, fmt.Errorf("playbook_catalog_capacity_exceeded")
+		return nil, notes, fmt.Errorf("playbook_catalog_capacity_exceeded")
 	}
 	proposals := []PlaybookProposal{}
-	warnings := []string{}
 	for _, entry := range entries {
 		if !playbookIDPattern.MatchString(entry.Name()) || !entry.IsDir() {
 			continue
 		}
 		canonical, err := playbookCanonicalPath(root, entry.Name())
 		if err != nil {
-			warnings = append(warnings, "playbook_store_entry_unsafe")
+			notes.warn("playbook_store_entry_unsafe")
 			continue
 		}
 		if _, err := os.Lstat(canonical); !os.IsNotExist(err) {
 			continue
 		}
-		latest, candidateWarnings := readPlaybookLatestProposal(root, entry.Name(), "")
-		warnings = append(warnings, candidateWarnings...)
+		latest, candidateNotes := readPlaybookLatestProposal(root, entry.Name(), "")
+		notes.merge(candidateNotes)
 		if latest.ID != "" {
 			proposals = append(proposals, latest)
 		}
 	}
-	return proposals, uniqueSortedTrimmed(warnings), nil
+	return proposals, notes, nil
 }
 
-func readPlaybookLatestProposal(root, id, baseDigest string) (PlaybookProposal, []string) {
+func readPlaybookLatestProposal(root, id, baseDigest string) (PlaybookProposal, playbookProposalNotes) {
 	var latest PlaybookProposal
+	var notes playbookProposalNotes
 	directory, err := playbookStorePath(root, id, "proposals")
 	if err != nil {
-		return latest, []string{"playbook_store_entry_unsafe"}
+		notes.warn("playbook_store_entry_unsafe")
+		return latest, notes
 	}
 	candidates, err := os.ReadDir(directory)
 	if os.IsNotExist(err) {
-		return latest, nil
+		return latest, notes
 	}
 	if err != nil || len(candidates) > 1000 {
-		return latest, []string{"playbook_proposal_catalog_unavailable"}
+		notes.warn("playbook_proposal_catalog_unavailable")
+		return latest, notes
 	}
-	warnings := []string{}
 	var latestTime time.Time
 	for _, candidate := range candidates {
 		digest := strings.TrimSuffix(candidate.Name(), ".json")
@@ -604,7 +716,8 @@ func readPlaybookLatestProposal(root, id, baseDigest string) (PlaybookProposal, 
 		}
 		proposal, err := readPlaybookProposal(root, id, digest)
 		if err != nil {
-			warnings = append(warnings, "playbook_proposal_invalid_excluded")
+			notes.warn("playbook_proposal_invalid_excluded")
+			notes.addDiagnostic(playbookProposalInvalidDiagnostic(id, digest, err))
 			continue
 		}
 		// A proposal based on another revision remains inspectable by its exact
@@ -617,7 +730,7 @@ func readPlaybookLatestProposal(root, id, baseDigest string) (PlaybookProposal, 
 			latest, latestTime = proposal, created
 		}
 	}
-	return latest, uniqueSortedTrimmed(warnings)
+	return latest, notes
 }
 
 // The compact index and Markdown are derived projections. Reads rebuild the
@@ -700,7 +813,7 @@ func playbookSourceStatus(root string, document PlaybookDocument) string {
 	if err != nil {
 		return "unavailable"
 	}
-	if reflect.DeepEqual(current, document.SourceFingerprint) {
+	if reflect.DeepEqual(current, document.SourceFingerprint) || playbookSameSourceFingerprint(current, document.SourceFingerprint) {
 		return "matched_prior_validation"
 	}
 	usageDir, err := playbookStorePath(root, document.ID, "usage")
@@ -716,7 +829,8 @@ func playbookSourceStatus(root string, document PlaybookDocument) string {
 			continue
 		}
 		usage, found, err := readPlaybookUsage(root, document.ID, strings.TrimSuffix(entry.Name(), ".json"))
-		if err == nil && found && usage.DefinitionDigest == document.ContentDigest && reflect.DeepEqual(current, usage.Verification.Sources) {
+		if err == nil && found && usage.DefinitionDigest == document.ContentDigest &&
+			(reflect.DeepEqual(current, usage.Verification.Sources) || playbookSameSourceFingerprint(current, usage.Verification.Sources)) {
 			return "matched_prior_validation"
 		}
 	}

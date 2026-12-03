@@ -28,6 +28,11 @@ guessed synonyms. Operations are `build`, `package`, `test`, `check`, `generate`
 bounded definition from live owners and proceed. Unavailable/corrupt method
 storage is a diagnostic, not permission to edit or delete its files.
 
+An unspecified shell or toolchain can return a `needs_context` candidate.
+Confirm the missing facts; prepare/start still check applicability. Use
+`command.target`/`command.variant` to name stable product profiles when needed.
+If an identity conflicts, inspect the exact revision in `method_conflict`.
+
 Follow `show_argv` for the selected card. `playbook show --id <id> --revision <n>`
 defaults to its summary; expand only required `steps`, `checks`, or `evidence`
 sections, or `all` when freezing the complete selected definition requires it.
@@ -74,6 +79,10 @@ template and this invocation's parameters. That binding is the publication
 compare-and-swap base, not proof of the candidate's success. Verify the changed
 instance in this session; never inherit old success. Start rejects a stale
 base, which requires explicit reconciliation rather than silent retargeting.
+Find also exposes the pending proposal; `show --id` can show a standalone
+proposal, and `proposal_diagnostics` identifies excluded invalid proposals.
+Use prepare/closeout `delivery_guidance` only for applicable Learning advice.
+Verify real deliverables with explicit checks; guidance is not a receipt.
 
 Validate prerequisites against the actual OS/architecture, shell, toolchain,
 working directory, lock/configuration/source files, available services, and
