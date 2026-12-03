@@ -239,11 +239,11 @@ def _explicit_do_session(payload: dict[str, Any]) -> str | None:
 
 def _with_explicit_workflow_context(handler):
     @wraps(handler)
-    def wrapped(project_root: Path, payload: dict[str, Any]):
+    def wrapped(project_root: Path, payload: dict[str, Any], **kwargs: Any):
         token = _EXPLICIT_WORKFLOW.set(_explicit_workflow_command(payload))
         session_token = _EXPLICIT_DO_SESSION.set(_explicit_do_session(payload))
         try:
-            return handler(project_root, payload)
+            return handler(project_root, payload, **kwargs)
         finally:
             _EXPLICIT_DO_SESSION.reset(session_token)
             _EXPLICIT_WORKFLOW.reset(token)

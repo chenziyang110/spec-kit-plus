@@ -95,12 +95,12 @@ func r3Apply(t *testing.T, root string, binding closeoutBinding) {
 
 func r3Claim(t *testing.T, root, workID string, refs []string) {
 	t.Helper()
-	store, err := runcontrol.OpenForRepository(t.Context(), root)
+	store, err := runcontrol.OpenForRepository(context.Background(), root)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer store.Close()
-	work, _, err := store.GetWork(t.Context(), workID)
+	work, _, err := store.GetWork(context.Background(), workID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,7 +108,7 @@ func r3Claim(t *testing.T, root, workID string, refs []string) {
 	for _, ref := range refs {
 		specs = append(specs, runcontrol.WriteIntentSpec{Path: ref, Operation: runcontrol.WriteModify, Confidence: runcontrol.IntentConfirmed, Reason: "exact fixture owner"})
 	}
-	if _, _, err := store.ClaimWorkIntents(t.Context(), runcontrol.ClaimWorkIntentsParams{WorkID: workID, Fence: work.Fence, ExpectedRevision: work.Revision, Specs: specs}); err != nil {
+	if _, _, err := store.ClaimWorkIntents(context.Background(), runcontrol.ClaimWorkIntentsParams{WorkID: workID, Fence: work.Fence, ExpectedRevision: work.Revision, Specs: specs}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -732,11 +732,11 @@ func TestR3APIDeclaresBindingAndReadOnlyCheckDoesNotMutateWork(t *testing.T) {
 	}
 	root, scope, guard := r3BindingFixture(t, "fast")
 	binding := r3Seal(t, root, r3Begin(t, root, scope, "fast", stringValue(guard["work_id"]), nil, nil))
-	view, err := runcontrol.OpenViewForRepository(t.Context(), root)
+	view, err := runcontrol.OpenViewForRepository(context.Background(), root)
 	if err != nil {
 		t.Fatal(err)
 	}
-	before, _, err := view.GetWork(t.Context(), binding.WorkID)
+	before, _, err := view.GetWork(context.Background(), binding.WorkID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -747,12 +747,12 @@ func TestR3APIDeclaresBindingAndReadOnlyCheckDoesNotMutateWork(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("read-only check: %s", out.String())
 	}
-	view, err = runcontrol.OpenViewForRepository(t.Context(), root)
+	view, err = runcontrol.OpenViewForRepository(context.Background(), root)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer view.Close()
-	after, _, err := view.GetWork(t.Context(), binding.WorkID)
+	after, _, err := view.GetWork(context.Background(), binding.WorkID)
 	if err != nil {
 		t.Fatal(err)
 	}

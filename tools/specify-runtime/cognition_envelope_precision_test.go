@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -11,7 +12,18 @@ import (
 
 func TestCognitionPublicPlannerPreservesAcceptedWorkerNumbers(t *testing.T) {
 	root, workspace, id := newQuickOptimizationFixture(t)
-	t.Chdir(root)
+	previous, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(root); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.Chdir(previous); err != nil {
+			t.Error(err)
+		}
+	})
 	writeTaskRuntimeFixture(t, filepath.Join(root, ".specify", "integration.json"), map[string]any{"integration": "codex"})
 	run := func(args ...string) map[string]any {
 		t.Helper()

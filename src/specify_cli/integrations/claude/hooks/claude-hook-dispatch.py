@@ -251,7 +251,7 @@ def _explicit_do_session(payload: dict[str, Any]) -> str | None:
 
 def _with_explicit_workflow_context(handler):
     @wraps(handler)
-    def wrapped(project_root: Path, payload: dict[str, Any]):
+    def wrapped(project_root: Path, payload: dict[str, Any], **kwargs: Any):
         invocation = payload
         command = _explicit_workflow_command(invocation)
         has_current_prompt = any(
@@ -268,7 +268,7 @@ def _with_explicit_workflow_context(handler):
         token = _EXPLICIT_WORKFLOW.set(command)
         session_token = _EXPLICIT_DO_SESSION.set(_explicit_do_session(invocation))
         try:
-            return handler(project_root, payload)
+            return handler(project_root, payload, **kwargs)
         finally:
             _EXPLICIT_DO_SESSION.reset(session_token)
             _EXPLICIT_WORKFLOW.reset(token)

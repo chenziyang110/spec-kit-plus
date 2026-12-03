@@ -20,6 +20,7 @@ from specify_cli.integrations import get_integration
 from specify_cli.integrations.manifest import IntegrationManifest
 
 ROOT = Path(__file__).resolve().parents[2]
+CODEX_SHARED_SKILLS = Path(".agents/skills")
 HELPERS = (
     "e2e_scenarios.py", "e2e_coverage.py", "e2e_runner.py", "e2e_pytest_reporter.py",
     "e2e_assets.py",
@@ -155,7 +156,9 @@ def test_real_init_installs_helpers_and_advertises_e2e(profile, prefix, script_t
     assert "scenario-first E2E" in result.output
     assert_helpers(project)
     manifest = IntegrationManifest.load("codex", project)
-    assert f".codex/skills/{prefix}-e2e/SKILL.md" in manifest.files
+    skill = CODEX_SHARED_SKILLS / f"{prefix}-e2e" / "SKILL.md"
+    assert (project / skill).is_file()
+    assert skill.as_posix() in manifest.files
 
 
 @pytest.mark.parametrize("first,second", [("classic", "advanced"), ("advanced", "classic")])
@@ -167,7 +170,7 @@ def test_real_init_additive_profiles_preserve_user_edits(first, second, tmp_path
     run_init(first, "sh")
     assert_helpers(project)
     first_name = "sp-e2e" if first == "classic" else "spx-e2e"
-    first_skill = project / ".codex/skills" / first_name / "SKILL.md"
+    first_skill = project / CODEX_SHARED_SKILLS / first_name / "SKILL.md"
     helper = project / ".specify/scripts/shared/e2e_scenarios.py"
     edited_skill = first_skill.read_bytes() + b"\n<!-- user-owned E2E note -->\n"
     edited_helper = helper.read_bytes() + b"\n# user-owned E2E note\n"
@@ -179,7 +182,7 @@ def test_real_init_additive_profiles_preserve_user_edits(first, second, tmp_path
     manifest = IntegrationManifest.load("codex", project)
     core = IntegrationManifest.load("speckit", project)
     for name in ("sp-e2e", "spx-e2e"):
-        relative = f".codex/skills/{name}/SKILL.md"
+        relative = (CODEX_SHARED_SKILLS / name / "SKILL.md").as_posix()
         assert (project / relative).is_file()
         assert relative in manifest.files
     assert ".specify/scripts/shared/e2e_scenarios.py" in core.check_modified()
