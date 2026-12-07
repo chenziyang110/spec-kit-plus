@@ -41,13 +41,23 @@ func doRecordInputSchema() map[string]any {
 func doFinishInputSchema() map[string]any {
 	return doSchemaObject(map[string]any{
 		"expected_revision": doSchemaRevision(), "knowledge_status": doSchemaEnum("pending", "saved", "not_applicable"),
-		"knowledge": doSchemaObject(map[string]any{"path": doSchemaString(), "sha256": map[string]any{"type": "string", "pattern": "^[a-f0-9]{64}$"}, "method_id": doSchemaString(), "revision": doSchemaRevision()}, "path", "sha256", "method_id", "revision"),
-		"blocker":   doSchemaObject(map[string]any{"category": doSchemaString(), "owner": doSchemaEnum("human", "external"), "cause": doSchemaString(), "next_action": doSchemaString(), "unblock_criteria": doSchemaString(), "resume_point": doSchemaString(), "attempted_recovery": doSchemaStrings(), "evidence_refs": doSchemaStrings()}, "category", "owner", "cause", "next_action", "unblock_criteria", "resume_point", "attempted_recovery", "evidence_refs"),
+		"guidance_dispositions": doGuidanceDispositionsSchema(),
+		"knowledge":             doSchemaObject(map[string]any{"path": doSchemaString(), "sha256": map[string]any{"type": "string", "pattern": "^[a-f0-9]{64}$"}, "method_id": doSchemaString(), "revision": doSchemaRevision()}, "path", "sha256", "method_id", "revision"),
+		"blocker":               doSchemaObject(map[string]any{"category": doSchemaString(), "owner": doSchemaEnum("human", "external"), "cause": doSchemaString(), "next_action": doSchemaString(), "unblock_criteria": doSchemaString(), "resume_point": doSchemaString(), "attempted_recovery": doSchemaStrings(), "evidence_refs": doSchemaStrings()}, "category", "owner", "cause", "next_action", "unblock_criteria", "resume_point", "attempted_recovery", "evidence_refs"),
 	}, "expected_revision")
 }
 
 func doCompleteInputSchema() map[string]any {
-	return doSchemaObject(map[string]any{"expected_revision": doSchemaRevision(), "change_summary": map[string]any{"type": "string", "minLength": 1, "maxLength": 2048}}, "expected_revision", "change_summary")
+	return doSchemaObject(map[string]any{"expected_revision": doSchemaRevision(), "change_summary": map[string]any{"type": "string", "minLength": 1, "maxLength": 2048}, "guidance_dispositions": doGuidanceDispositionsSchema()}, "expected_revision", "change_summary")
+}
+
+func doGuidanceDispositionsSchema() map[string]any {
+	return map[string]any{
+		"type": "object", "maxProperties": doMaxGuidanceDispositions,
+		"propertyNames":        map[string]any{"pattern": doGuidanceRefPattern.String()},
+		"additionalProperties": doSchemaEnum("applied", "not_applicable", "deferred"),
+		"description":          "Optional agent-reported disposition by current delivery guidance ref; never execution proof, authorization, or Learning promotion.",
+	}
 }
 
 func doResumeInputSchema() map[string]any {

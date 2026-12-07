@@ -151,11 +151,25 @@ base. Open its exact digest, then verify it in a later invocation before
 publishing. If an old proposal is excluded, use `proposal_diagnostics` to
 identify the proposal and the failed constraint. Reads never publish proposals.
 
-`do prepare` and closeout `do next` may include compact `delivery_guidance`
-from the current project's Learning. Confirm any `needs_confirmation` notes.
-Applicable guidance is still advice, not proof, authority or a passed check.
-Turn a real delivery requirement into a check before starting the affected
-work; do not invent a passing receipt at closeout.
+### Review delivery requirements
+
+Read `delivery_guidance` in `do prepare` and again in closeout `do next` or
+`do validate`, even when validation is blocked. Project rules and high-signal
+constraints are shown ahead of preferences. Global requirements are not
+filtered by the wording of your goal. Confirm `needs_confirmation` notes
+before relying on them.
+
+Follow `delivery_guidance_page.next_argv` when the list is truncated. For a
+prepare page, send the same input JSON again on stdin; the read does not save
+it. The page reports totals and warnings, distinguishing an empty result from
+partial or unavailable coverage. Disclose unresolved gaps in the handoff.
+
+Turn real deliverable requirements into explicit checks before freezing the
+operation. Before the final reply, include applicable outputs or explain why
+they were not applicable or deferred. On validated `do complete` or
+`do finish`, `guidance_dispositions` can record these decisions by exact
+Learning ref: `applied`, `not_applicable`, or `deferred`. These notes are
+optional and are not evidence, authorization, or promotion.
 
 ## Execution and persistence lifecycle
 
@@ -439,12 +453,10 @@ cannot supersede current verified guidance.
 
 These are project-local records preserved by installation and repair. They imply
 no automatic export, public publication, rule promotion or retention deletion.
-For an approved team SOP, share a reviewed, sanitized procedure or template
-through the team's version-controlled guidance. Validate its definition in
-the destination repo, record it as an unverified proposal and verify against
-that repo's own scripts and outputs. Capture applicable Learning guidance in
-the destination separately. Do not copy session receipts or merge repositories'
-runtime stores; `.specify/` is ignored by this source repository.
+For an approved team SOP, use the explicit [team SOP import](team-sop.md) to
+review one selected record and import it as a destination Learning candidate
+or an unverified playbook proposal. Verify methods against that repo's own
+scripts and outputs. Do not copy session receipts or merge runtime stores.
 
 Keep `source_files` limited to actual script, configuration and verification
 dependencies. Do not add `AGENTS.md` or `README.md` simply because the agent

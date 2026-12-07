@@ -55,6 +55,9 @@ func runAPISchema(args []string, stdout io.Writer) int {
 	case "playbook-definition-input":
 		schema = playbookDefinitionInputSchema()
 		capabilityID = "playbook.update"
+	case "team-sop-bundle.v1":
+		schema = teamSOPBundleInputSchema()
+		capabilityID = "sop.preview"
 	case "playbook-update-input":
 		schema = playbookUpdateInputSchema()
 		capabilityID = "playbook.update"

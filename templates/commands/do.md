@@ -51,8 +51,9 @@ locate a triggered contract.
    verification command or artifact check. Runtime supplies method metadata
    and binds the script; do not author a reusable definition, invent parameters,
    search method history, or rebuild cognition before this first execution.
-   Read applicable project constraints; consult Learning only when a current
-   pitfall or constraint affects this operation.
+   Skip first-use method history, not project constraints. Review the
+   delivery guidance returned by prepare. Look up other Learning only for a
+   concrete pitfall.
 3. On subsequent similar work, do one compact method lookup and prefer an
    applicable verified method. Also use lookup when the entrypoint is unknown.
    Retrieve compact method cards with
@@ -70,8 +71,10 @@ locate a triggered contract.
    `command: {operation, argv, checks}` for an existing project script; cwd
    defaults to `.`. Use optional `target`/`variant` for stable product profiles.
    Inspect `method_conflict` instead of retrying or replacing a different method.
-   Consult `delivery_guidance` before freezing checks; confirm uncertain notes.
-   Guidance is not a result or new permission. If the
+   Review `delivery_guidance` before freezing checks. Follow
+   `delivery_guidance_page.next_argv` if truncated and resolve or disclose
+   warnings. Do not filter global delivery rules by product or goal words.
+   Confirm uncertain notes. Guidance is not a result or new permission. If the
    pinned schema lacks this shortcut, use one minimal literal definition;
    do not repeatedly parameterize or redesign it. Otherwise prepare the selected template, actual parameters, context,
    and scope read-only; send its returned `start_input` unchanged to `do start`.
@@ -113,7 +116,8 @@ locate a triggered contract.
    effect merely because an attempt was interrupted. For changed plans use the
    operation contract's failed or unstarted replan; reuse evidence only through
    runtime-approved `retain_verified` receipts.
-7. Read [closeout](references/closeout.md). After source closeout and required
+7. Read [closeout](references/closeout.md). Review current delivery guidance
+   again before any final report, including a blocked report. After source closeout and required
    checks, use `do next`'s `complete_input` plus a truthful `change_summary` with
    `do complete` to finish execution, save the verified template/usage, and
    finish knowledge. Save the actually verified procedure after success;

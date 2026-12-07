@@ -81,8 +81,11 @@ instance in this session; never inherit old success. Start rejects a stale
 base, which requires explicit reconciliation rather than silent retargeting.
 Find also exposes the pending proposal; `show --id` can show a standalone
 proposal, and `proposal_diagnostics` identifies excluded invalid proposals.
-Use prepare/closeout `delivery_guidance` only for applicable Learning advice.
-Verify real deliverables with explicit checks; guidance is not a receipt.
+Review prepare and closeout `delivery_guidance`, even when validation reports
+a blocker. Page through `delivery_guidance_page.next_argv`; partial or
+unavailable means coverage is not established. For actual deliverables use
+explicit checks. Closeout describes optional agent-reported dispositions;
+guidance is never a receipt.
 
 Validate prerequisites against the actual OS/architecture, shell, toolchain,
 working directory, lock/configuration/source files, available services, and

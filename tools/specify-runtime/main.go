@@ -81,6 +81,8 @@ func RunContext(ctx context.Context, args []string, stdout, stderr io.Writer, cl
 		return runDo(args[1:], stdout)
 	case "playbook":
 		return runPlaybook(args[1:], stdout)
+	case "sop":
+		return runTeamSOP(args[1:], stdout)
 	case "design":
 		return runDesign(args[1:], stdout)
 	case "test-design":
@@ -147,6 +149,7 @@ func writeHelp(stdout io.Writer) int {
 		"sp-teams",
 		"learning",
 		"playbook",
+		"sop",
 		"prd-build",
 		"prd-scan",
 		"quick",
@@ -1828,6 +1831,8 @@ func defaultCapabilities() []string {
 		"playbook.update",
 		"playbook.validate",
 		"playbook.metrics",
+		"sop.preview",
+		"sop.import",
 		"evidence.allocate",
 		"evidence.import",
 		"evidence.register",
@@ -1988,6 +1993,10 @@ func capabilitySummary(id string) string {
 		return "Validate, persist the verified method and close knowledge with resumable owner stages."
 	case "playbook.metrics":
 		return "Read observed attempts, failures and timing by exact task/environment/evidence group."
+	case "sop.preview":
+		return "Review one explicitly selected team SOP against the destination without writing or executing."
+	case "sop.import":
+		return "Import one reviewed SOP as an unverified local learning candidate or method proposal."
 	case "do.start":
 		return "Freeze a project operation, required checks, method revision, source fingerprints, and Work ownership."
 	case "do.record":

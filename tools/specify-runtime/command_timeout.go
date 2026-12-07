@@ -66,6 +66,9 @@ func isShortRuntimeQuery(args []string) bool {
 	if topLevel == "quick" && args[1] == "context-shadow" {
 		return true
 	}
+	if topLevel == "sop" && args[1] == "preview" {
+		return true
+	}
 	switch strings.ToLower(strings.TrimSpace(args[1])) {
 	case "catalog", "checkpoint-show", "handshake", "item-status", "list", "registry", "resume", "schema", "show", "show-many", "status":
 		return true

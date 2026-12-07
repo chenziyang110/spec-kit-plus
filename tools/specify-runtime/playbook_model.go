@@ -159,6 +159,10 @@ type PlaybookUpdateRequest struct {
 	SessionID     string             `json:"session_id,omitempty"`
 	ChangeSummary string             `json:"change_summary"`
 	ProposalOnly  bool               `json:"proposal_only,omitempty"`
+
+	// A Go-only proposal owner policy. An SOP lookup/import must not open
+	// protected files even when its identity collides with a local method.
+	unprotectedProposalOnly bool
 }
 
 var playbookIDPattern = regexp.MustCompile(`^pb-[a-z0-9][a-z0-9-]{0,47}-[a-f0-9]{16}$`)

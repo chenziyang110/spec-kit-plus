@@ -9,6 +9,26 @@ does not turn a failed operation into a success.
 
 Use fresh `do validate <id>` or the validation-backed `do next` result.
 
+## Review delivery requirements
+
+Before finishing or reporting a blocker, read current `delivery_guidance`
+from closeout `do next` or `do validate`. The validation response can carry
+guidance and a blocker at the same time. Follow
+`delivery_guidance_page.next_argv` until all pages are checked. If guidance
+is unavailable or partial, inspect its warnings and disclose unresolved
+coverage; do not equate missing guidance with no requirements.
+
+Account for each applicable project constraint in the final deliverable or
+handoff (for example, a required QA worksheet or release note). Confirm
+uncertain candidates; explain why a relevant constraint was not applicable or
+was deferred. When the pinned schema supports it, submit optional
+`guidance_dispositions` on validated `do complete` or `do finish`: each key
+is the returned Learning ref, with value `applied`, `not_applicable`, or
+`deferred`. This is an agent-reported note, not a passed check or rule promotion.
+On older runtimes, read applicable project constraints through `learning list`
+without a product-name filter, page the matching entries, and report decisions
+in the handoff.
+
 Unrecovered interrupted attempts anywhere in the session block validation,
 finish and playbook updates, including optional steps/checks, superseded attempts
 and older definition epochs. Explicit recovery is required even if a later
@@ -75,6 +95,12 @@ command. Cognition at intake is advisory; source-mutation closeout is a separate
 completion gate and cannot be replaced with a stale map-status assertion.
 
 ## Blocked Exit and User Result
+
+If validation returns `external_changes_review`, inspect every proposed path
+before using its `resume_argv` and completing the recovery evidence. Only
+acknowledge paths known to be unrelated. An empty write scope is not a blanket
+exemption. Revalidate after the inspection; do not rerun verified actions or
+revert changes you did not make just to clear a blocker.
 
 Keep agent-owned diagnosis, local repair, retries, and state recovery inside the
 same invocation. Stop only at a real authorization, credential/access, external

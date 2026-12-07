@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -13,6 +14,8 @@ import (
 
 	"github.com/chenziyang110/spec-kit-plus/tools/specify-runtime/internal/filelock"
 )
+
+var errPlaybookProtectedLookup = errors.New("playbook_protected_definition_lookup_refused")
 
 type playbookUsage struct {
 	SchemaVersion    int                         `json:"schema_version"`
@@ -60,11 +63,19 @@ type playbookIndexEntry struct {
 }
 
 func loadPlaybookDocument(projectRoot, id string) (PlaybookDocument, error) {
+	return loadPlaybookDocumentWithPolicy(projectRoot, id, false)
+}
+
+func loadPlaybookDocumentWithPolicy(projectRoot, id string, rejectProtected bool) (PlaybookDocument, error) {
 	target, err := playbookCanonicalPath(projectRoot, id)
 	if err != nil {
 		return PlaybookDocument{}, err
 	}
-	return readPlaybookDocument(projectRoot, target, id, 0)
+	raw, err := playbookReadBoundedFile(target)
+	if err != nil {
+		return PlaybookDocument{}, err
+	}
+	return decodePlaybookDocumentWithPolicy(projectRoot, raw, id, 0, rejectProtected)
 }
 
 func loadPlaybookRevision(root, id string, revision int) (PlaybookDocument, error) {
@@ -87,9 +98,18 @@ func readPlaybookDocument(root, target, id string, revision int) (PlaybookDocume
 }
 
 func decodePlaybookDocument(root string, raw []byte, id string, revision int) (PlaybookDocument, error) {
+	return decodePlaybookDocumentWithPolicy(root, raw, id, revision, false)
+}
+
+func decodePlaybookDocumentWithPolicy(root string, raw []byte, id string, revision int, rejectProtected bool) (PlaybookDocument, error) {
 	var document PlaybookDocument
 	if err := decodePlaybookJSON(raw, &document); err != nil {
 		return document, err
+	}
+	if rejectProtected && len(document.Definition.ExternalInputs) != 0 {
+		// Validation below can inspect protected file contents. Fail closed
+		// on declarations alone, before reading an environment or a file.
+		return PlaybookDocument{}, errPlaybookProtectedLookup
 	}
 	if document.SchemaVersion != playbookSchemaVersion || document.ID != id || document.ID != playbookID(document.Definition) || document.Revision < 1 || (revision > 0 && document.Revision != revision) || document.Status != "verified" {
 		return document, fmt.Errorf("playbook_document_identity_invalid")
@@ -177,6 +197,9 @@ func playbookWithLock(root string, fn func() (map[string]any, error)) (map[strin
 }
 
 func updatePlaybook(root string, request PlaybookUpdateRequest) (map[string]any, error) {
+	if request.unprotectedProposalOnly && (!request.ProposalOnly || request.SessionID != "" || len(request.Definition.ExternalInputs) != 0) {
+		return nil, errPlaybookProtectedLookup
+	}
 	if err := doProtectedPrivatePayload(request.Definition, request); err != nil {
 		return nil, err
 	}
@@ -218,7 +241,7 @@ func updatePlaybook(root string, request PlaybookUpdateRequest) (map[string]any,
 		exists := readErr == nil
 		var current PlaybookDocument
 		if exists {
-			current, err = decodePlaybookDocument(root, currentRaw, id, 0)
+			current, err = decodePlaybookDocumentWithPolicy(root, currentRaw, id, 0, request.unprotectedProposalOnly)
 			if err != nil {
 				return nil, err
 			}
@@ -374,7 +397,7 @@ func writePlaybookProposal(root string, request PlaybookUpdateRequest, digest st
 	if err != nil {
 		return nil, err
 	}
-	if stored, err := readPlaybookProposal(root, request.ID, digest); err == nil {
+	if stored, err := readPlaybookProposalWithPolicy(root, request.ID, digest, request.unprotectedProposalOnly); err == nil {
 		if stored.BaseDigest != request.BaseDigest {
 			return nil, fmt.Errorf("playbook_proposal_base_changed_revalidate_definition")
 		}
@@ -533,6 +556,10 @@ func readPlaybookDocuments(root string) ([]PlaybookDocument, []string, error) {
 }
 
 func readPlaybookProposal(root, id, digest string) (PlaybookProposal, error) {
+	return readPlaybookProposalWithPolicy(root, id, digest, false)
+}
+
+func readPlaybookProposalWithPolicy(root, id, digest string, rejectProtected bool) (PlaybookProposal, error) {
 	var proposal PlaybookProposal
 	if !playbookDigestPattern.MatchString(digest) {
 		return proposal, fmt.Errorf("playbook_proposal_digest_invalid")
@@ -547,6 +574,9 @@ func readPlaybookProposal(root, id, digest string) (PlaybookProposal, error) {
 	}
 	if err := decodePlaybookJSON(raw, &proposal); err != nil {
 		return proposal, err
+	}
+	if rejectProtected && len(proposal.Definition.ExternalInputs) != 0 {
+		return PlaybookProposal{}, errPlaybookProtectedLookup
 	}
 	actualDigest, err := playbookDefinitionDigest(proposal.Definition)
 	if err != nil || proposal.SchemaVersion != playbookSchemaVersion || proposal.ID != id || playbookID(proposal.Definition) != id || proposal.DefinitionDigest != digest || actualDigest != digest {

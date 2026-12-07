@@ -13,41 +13,42 @@ type DoMethodBinding struct {
 // DoSession records native-tool observations. It is not a process executor and
 // never turns a recorded observation into runtime-executed or human evidence.
 type DoSession struct {
-	SchemaVersion      string                     `json:"schema_version"`
-	ID                 string                     `json:"id"`
-	Revision           int                        `json:"revision"`
-	Goal               string                     `json:"goal"`
-	Definition         PlaybookDefinition         `json:"definition"`
-	DefinitionDigest   string                     `json:"definition_digest"`
-	TemplateDefinition *PlaybookDefinition        `json:"template_definition,omitempty"`
-	TemplateDigest     string                     `json:"template_digest,omitempty"`
-	Parameters         map[string]string          `json:"parameters,omitempty"`
-	DefinitionEpoch    int                        `json:"definition_epoch,omitempty"`
-	DefinitionHistory  []DoDefinitionEpoch        `json:"definition_history,omitempty"`
-	ReplanReceipts     map[string]DoReplanReceipt `json:"replan_receipts,omitempty"`
-	MethodBinding      *DoMethodBinding           `json:"method_binding,omitempty"`
-	Context            map[string]string          `json:"context"`
-	InitialSources     map[string]string          `json:"initial_sources"`
-	BaselineJSON       string                     `json:"baseline_json,omitempty"`
-	BaselineRef        string                     `json:"baseline_ref,omitempty"`
-	BaselineSHA256     string                     `json:"baseline_sha256,omitempty"`
-	WriteScope         []string                   `json:"write_scope"`
-	OutputScope        []string                   `json:"output_scope"`
-	MetadataWriteScope []string                   `json:"metadata_write_scope,omitempty"`
-	WorkID             string                     `json:"work_id"`
-	WorkFence          int64                      `json:"work_fence"`
-	ExecutionOutcome   string                     `json:"execution_outcome"`
-	KnowledgeStatus    string                     `json:"knowledge_status"`
-	Attempts           []DoAttempt                `json:"attempts"`
-	Requests           map[string]string          `json:"requests"`
-	ResumeReceipts     map[string]string          `json:"resume_receipts,omitempty"`
-	ExternalChanges    []DoExternalChangeAudit    `json:"external_changes,omitempty"`
-	Validation         *DoValidation              `json:"validation,omitempty"`
-	Knowledge          *DoKnowledgeReceipt        `json:"knowledge,omitempty"`
-	Blocker            *DoBlocker                 `json:"blocker,omitempty"`
-	BlockerHistory     []DoBlocker                `json:"blocker_history,omitempty"`
-	CreatedAt          string                     `json:"created_at"`
-	UpdatedAt          string                     `json:"updated_at"`
+	SchemaVersion        string                     `json:"schema_version"`
+	ID                   string                     `json:"id"`
+	Revision             int                        `json:"revision"`
+	Goal                 string                     `json:"goal"`
+	Definition           PlaybookDefinition         `json:"definition"`
+	DefinitionDigest     string                     `json:"definition_digest"`
+	TemplateDefinition   *PlaybookDefinition        `json:"template_definition,omitempty"`
+	TemplateDigest       string                     `json:"template_digest,omitempty"`
+	Parameters           map[string]string          `json:"parameters,omitempty"`
+	DefinitionEpoch      int                        `json:"definition_epoch,omitempty"`
+	DefinitionHistory    []DoDefinitionEpoch        `json:"definition_history,omitempty"`
+	ReplanReceipts       map[string]DoReplanReceipt `json:"replan_receipts,omitempty"`
+	MethodBinding        *DoMethodBinding           `json:"method_binding,omitempty"`
+	Context              map[string]string          `json:"context"`
+	InitialSources       map[string]string          `json:"initial_sources"`
+	BaselineJSON         string                     `json:"baseline_json,omitempty"`
+	BaselineRef          string                     `json:"baseline_ref,omitempty"`
+	BaselineSHA256       string                     `json:"baseline_sha256,omitempty"`
+	WriteScope           []string                   `json:"write_scope"`
+	OutputScope          []string                   `json:"output_scope"`
+	MetadataWriteScope   []string                   `json:"metadata_write_scope,omitempty"`
+	WorkID               string                     `json:"work_id"`
+	WorkFence            int64                      `json:"work_fence"`
+	ExecutionOutcome     string                     `json:"execution_outcome"`
+	KnowledgeStatus      string                     `json:"knowledge_status"`
+	GuidanceDispositions map[string]string          `json:"guidance_dispositions,omitempty"`
+	Attempts             []DoAttempt                `json:"attempts"`
+	Requests             map[string]string          `json:"requests"`
+	ResumeReceipts       map[string]string          `json:"resume_receipts,omitempty"`
+	ExternalChanges      []DoExternalChangeAudit    `json:"external_changes,omitempty"`
+	Validation           *DoValidation              `json:"validation,omitempty"`
+	Knowledge            *DoKnowledgeReceipt        `json:"knowledge,omitempty"`
+	Blocker              *DoBlocker                 `json:"blocker,omitempty"`
+	BlockerHistory       []DoBlocker                `json:"blocker_history,omitempty"`
+	CreatedAt            string                     `json:"created_at"`
+	UpdatedAt            string                     `json:"updated_at"`
 }
 
 type DoAttempt struct {
@@ -106,17 +107,21 @@ type DoRecovery struct {
 }
 
 type DoValidation struct {
-	Status              string   `json:"status"`
-	EvidenceOrigin      string   `json:"evidence_origin"`
-	DefinitionDigest    string   `json:"definition_digest"`
-	SourceFingerprint   string   `json:"source_fingerprint"`
-	EvidenceDigest      string   `json:"evidence_digest"`
-	RequiredSteps       int      `json:"required_steps"`
-	RequiredChecks      int      `json:"required_checks"`
-	ChangedSourcePaths  []string `json:"changed_source_paths"`
-	CognitionCloseout   string   `json:"cognition_closeout"`
-	VerifiedAt          string   `json:"verified_at"`
-	Blockers            []string `json:"blockers"`
+	Status             string   `json:"status"`
+	EvidenceOrigin     string   `json:"evidence_origin"`
+	DefinitionDigest   string   `json:"definition_digest"`
+	SourceFingerprint  string   `json:"source_fingerprint"`
+	EvidenceDigest     string   `json:"evidence_digest"`
+	RequiredSteps      int      `json:"required_steps"`
+	RequiredChecks     int      `json:"required_checks"`
+	ChangedSourcePaths []string `json:"changed_source_paths"`
+	CognitionCloseout  string   `json:"cognition_closeout"`
+	VerifiedAt         string   `json:"verified_at"`
+	Blockers           []string `json:"blockers"`
+
+	UnclaimedChangedPaths          []string `json:"unclaimed_changed_paths,omitempty"`
+	UnclaimedChangedPathsTruncated bool     `json:"unclaimed_changed_paths_truncated,omitempty"`
+
 	sourceCloseoutReady bool
 }
 
@@ -197,10 +202,11 @@ type doRecordEvent struct {
 }
 
 type doFinishInput struct {
-	ExpectedRevision int                 `json:"expected_revision"`
-	KnowledgeStatus  string              `json:"knowledge_status,omitempty"`
-	Knowledge        *DoKnowledgeReceipt `json:"knowledge,omitempty"`
-	Blocker          *DoBlocker          `json:"blocker,omitempty"`
+	ExpectedRevision     int                 `json:"expected_revision"`
+	KnowledgeStatus      string              `json:"knowledge_status,omitempty"`
+	Knowledge            *DoKnowledgeReceipt `json:"knowledge,omitempty"`
+	Blocker              *DoBlocker          `json:"blocker,omitempty"`
+	GuidanceDispositions map[string]string   `json:"guidance_dispositions,omitempty"`
 }
 
 type doResumeInput struct {

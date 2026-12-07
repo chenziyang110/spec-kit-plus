@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	cognitionquery "github.com/chenziyang110/spec-kit-plus/tools/specify-runtime/internal/query"
 	"github.com/chenziyang110/spec-kit-plus/tools/specify-runtime/internal/runcontrol"
@@ -381,6 +382,12 @@ func doCheckResult(check PlaybookCheck, results []DoResultRef) (*DoResultRef, er
 func doCheckAssertion(check PlaybookCheck, raw []byte) error {
 	switch check.Kind {
 	case "json":
+		// PowerShell 5.1 can write a UTF-8 BOM. Ignore one leading BOM
+		// for interpretation only; the receipt still hashes every byte.
+		raw = bytes.TrimPrefix(raw, []byte("\uFEFF"))
+		if !utf8.Valid(raw) {
+			return fmt.Errorf("check JSON invalid: expected UTF-8")
+		}
 		if err := playbookRejectDuplicateKeys(raw); err != nil {
 			return fmt.Errorf("check JSON invalid: %w", err)
 		}
@@ -707,6 +714,11 @@ func doValidate(root string, session DoSession, requireCognition bool, profiles 
 			}
 			if !ownedByOther {
 				validation.Blockers = append(validation.Blockers, "unclaimed changed path: "+p)
+				if len(validation.UnclaimedChangedPaths) < doExternalChangePathLimit {
+					validation.UnclaimedChangedPaths = append(validation.UnclaimedChangedPaths, p)
+				} else {
+					validation.UnclaimedChangedPathsTruncated = true
+				}
 			}
 		}
 	}

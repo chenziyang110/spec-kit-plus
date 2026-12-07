@@ -29,9 +29,9 @@ Preserve existing sessions and methods; never fall back to Python or authored st
    prepare's compact `command` input with literal current argv, explicit small
    checks and authorized scopes. Runtime derives metadata and binds the script.
    Do not design a reusable method, add parameter declarations, retrieve method
-   history or rebuild a map before the first execution. Read relevant project
-   constraints; consume Learning only when a current pitfall or rule affects
-   this operation. Use cognition as
+   history or rebuild a map before the first execution. Skip method history,
+   not project constraints: review prepare's delivery guidance. Read other
+   Learning for a concrete pitfall. Use cognition as
    advisory navigation when needed; read `references/project-cognition.md` for
    its routing contract, and let live source prove current applicability.
    A missing map does not force reconstruction before an ordinary operation.
@@ -47,8 +47,10 @@ Preserve existing sessions and methods; never fall back to Python or authored st
 4. Inspect `{{specify-subcmd:specify-runtime api show do.prepare --format json}}`
    and its schema once. Prefer `command: {operation, argv, checks}` for a known
    script; use optional `target`/`variant` for stable product profiles.
-   Inspect `method_conflict` rather than replacing another method. Consult
-   `delivery_guidance` before freezing checks; it is not a result or permission.
+   Inspect `method_conflict` rather than replacing another method. Review
+   `delivery_guidance` before freezing checks. Follow its page continuation,
+   resolve or disclose warnings, and confirm uncertain notes. Do not filter
+   global rules by goal text. Guidance is not evidence or permission.
    Cwd defaults to `.`, and runtime fills method boilerplate. If the
    pinned schema lacks it, prepare one minimal literal definition without
    parameterizing it. Otherwise prepare the exact template, parameter values, method binding,
@@ -85,7 +87,8 @@ Preserve existing sessions and methods; never fall back to Python or authored st
    receives runtime-approved receipts. Reconcile interrupted effects and
    complete the source-mutation gate below. Read `do next`'s completion result
    or `do validate`; readiness alone is not terminal.
-7. Normally supply `change_summary` with next's `complete_input` to `do complete`
+7. Recheck delivery guidance before the final report, even if closeout is
+   blocked. Normally supply `change_summary` with next's `complete_input` to `do complete`
    for validated execution, template/usage publication and final saved knowledge.
    Record the successful method after execution; generalization and extra
    parameterization are optional reuse improvements, not prerequisites.

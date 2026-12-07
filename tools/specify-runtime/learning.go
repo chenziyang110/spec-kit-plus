@@ -1048,11 +1048,17 @@ func (service learningService) catalogWithPolicy(policy learningPolicy) ([]learn
 		return nil, nil, err
 	}
 	sourceByKey := map[string]learningCatalogItem{}
+	sourceWarnings := []string{}
 	for _, source := range []struct {
 		layer string
 		path  string
 	}{{"candidate", paths.candidates}, {"confirmed-learning", paths.confirmedLearnings}, {"project-rule", paths.projectRules}} {
-		for _, entry := range readLearningEntriesIfPresent(source.path) {
+		_, entries, err := readLearningEntries(source.path)
+		if err != nil {
+			sourceWarnings = append(sourceWarnings, "learning_catalog_"+strings.ReplaceAll(source.layer, "-", "_")+"_unreadable")
+			continue
+		}
+		for _, entry := range entries {
 			entry = applyLearningAssessment(sanitizeLearningEntryWithPolicy(entry, policy), "")
 			key := stringFromAny(entry["recurrence_key"])
 			previous := sourceByKey[key]
@@ -1061,6 +1067,7 @@ func (service learningService) catalogWithPolicy(policy learningPolicy) ([]learn
 		}
 	}
 	indexEntries, warnings := readLearningIndexEntriesWithDiagnostics(paths.learningIndex)
+	warnings = append(warnings, sourceWarnings...)
 	catalog := []learningCatalogItem{}
 	seen := map[string]bool{}
 	for _, indexEntry := range indexEntries {

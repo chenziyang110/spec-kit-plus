@@ -10,6 +10,8 @@ import (
 	"github.com/chenziyang110/spec-kit-plus/tools/specify-runtime/internal/runcontrol"
 )
 
+const doExternalChangePathLimit = 128
+
 // This is an evidence-backed exclusion from one Do operation, not a Work
 // ownership claim. Runtime captures the exact current bytes; later changes
 // require another explicit inspection rather than inheriting an ignore rule.
@@ -32,8 +34,8 @@ func doResumeExternalChanges(root string, session DoSession, oldDigest string, i
 	if input.ExternalChanges == nil || input.AttemptID != "" || input.Replan != nil {
 		return session, fmt.Errorf("external_changes is a separate session inspection, not attempt recovery or replan")
 	}
-	if len(input.ExternalChanges.Paths) == 0 || len(input.ExternalChanges.Paths) > 128 {
-		return session, fmt.Errorf("external_changes requires 1 to 128 exact paths")
+	if len(input.ExternalChanges.Paths) == 0 || len(input.ExternalChanges.Paths) > doExternalChangePathLimit {
+		return session, fmt.Errorf("external_changes requires 1 to %d exact paths", doExternalChangePathLimit)
 	}
 	sources, fingerprint, sourceRevision, _, err := doCaptureSource(root, session.Definition, session.WriteScope)
 	if err != nil {

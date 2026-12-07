@@ -62,6 +62,22 @@
       "minimum": 1,
       "type": "integer"
     },
+    "guidance_dispositions": {
+      "additionalProperties": {
+        "enum": [
+          "applied",
+          "not_applicable",
+          "deferred"
+        ],
+        "type": "string"
+      },
+      "description": "Optional agent-reported disposition by current delivery guidance ref; never execution proof, authorization, or Learning promotion.",
+      "maxProperties": 128,
+      "propertyNames": {
+        "pattern": "^[a-z0-9._-]{1,512}$"
+      },
+      "type": "object"
+    },
     "knowledge": {
       "additionalProperties": false,
       "properties": {

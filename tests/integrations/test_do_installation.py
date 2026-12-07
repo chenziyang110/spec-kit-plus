@@ -85,6 +85,7 @@ def test_do_renders_for_every_skill_profile(key, profile, prefix, script_type, t
     assert entry.relative_to(project).as_posix() in manifest.files
     assert_do_runtime_binding(project, content)
     assert "references/operation-contract.md" in content
+    assert "`delivery_guidance` before freezing checks" in content
     metadata = yaml.safe_load((skill_dir / "agents/openai.yaml").read_text(encoding="utf-8"))
     assert metadata["policy"]["allow_implicit_invocation"] is False
 
@@ -98,12 +99,16 @@ def test_do_renders_for_every_skill_profile(key, profile, prefix, script_type, t
     if profile == "advanced":
         assert {p.parent.name for p in skills_dir.glob("sp-*/SKILL.md")} == MAP_COMPANIONS
         assert not (skills_dir / "spec-kit-project-cognition-gate").exists()
+        closeout = contract
     else:
         for name in ("INDEX.md", "closeout.md", "source-mutation.md"):
             path = skill_dir / "references" / name
             assert path.is_file()
             assert path.relative_to(project).as_posix() in manifest.files
         assert not any(skills_dir.glob("spx-*/SKILL.md"))
+        closeout = (skill_dir / "references/closeout.md").read_text(encoding="utf-8")
+    for field in ("delivery_guidance_page.next_argv", "guidance_dispositions", "external_changes_review"):
+        assert field in closeout
     assert not (project / ".specify/do").exists()
     assert not (project / ".specify/playbooks").exists()
 

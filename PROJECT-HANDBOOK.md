@@ -434,9 +434,11 @@ partial supersession, resolution, semantic diff, and explicit adoption.
   visible; measured comparison never substitutes for current verification.
   It adds no formal stage or Activity. Retained source/script/config
   changes require canonical `sp-do` cognition closeout; outputs and method
-  metadata alone do not. Methods are project-local unless an explicit sharing
-  strategy is chosen. Read [Do and Playbooks](docs/sp-do.md), the owning command
-  templates, and the runtime command catalog.
+  metadata alone do not. Methods are project-local. An explicit
+  [team SOP import](docs/team-sop.md) brings one reviewed record into a
+  destination as a Learning candidate or unverified proposal, never as proof.
+  Read [Do and Playbooks](docs/sp-do.md), the owning command templates, and the
+  runtime command catalog.
 - **Passive document and asset governance**: Shared Go `assets route/explain/check`
   resolves canonical/protected ownership before ordinary naming and native
   source/media conventions. `.asset-policy.json` is optional, versioned project

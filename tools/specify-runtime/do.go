@@ -30,7 +30,7 @@ var doIDPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,95}$`)
 
 func runDo(args []string, stdout io.Writer) int {
 	if len(args) == 0 || args[0] == "--help" || args[0] == "help" {
-		_, _ = fmt.Fprintln(stdout, "usage: specify-runtime do prepare|start|next|record|validate|finish|complete|resume|show [session-id] [--input-json <json|->] [--project-root <root>] [--format json]\nprepare is read-only; start rechecks and freezes its input. next supplies frozen native-tool packets. complete validates and saves the method without rerunning tools. show --active resolves live Work; --section method|definition|definitions|definition:<epoch>|attempts|attempt:<id>|metrics expands selected detail. resume supports observed failure recovery or explicit unstarted adjustment. Add --timings to start, validate, resume, finish, or complete for invocation-local measurements. Runtime records tool observations; it never executes the operation.")
+		_, _ = fmt.Fprintln(stdout, "usage: specify-runtime do prepare|start|next|record|validate|finish|complete|resume|show [session-id] [--input-json <json|->] [--project-root <root>] [--format json]\nprepare is read-only; start rechecks and freezes its input. next supplies frozen native-tool packets. prepare, next and validate accept --guidance-offset to page live advisory delivery guidance. complete validates and saves the method without rerunning tools. show --active resolves live Work; --section method|definition|definitions|definition:<epoch>|attempts|attempt:<id>|metrics expands selected detail. resume supports observed failure recovery or explicit unstarted adjustment. Add --timings to start, validate, resume, finish, or complete for invocation-local measurements. Runtime records tool observations; it never executes the operation.")
 		return 0
 	}
 	for _, arg := range args[1:] {
@@ -46,7 +46,7 @@ func runDo(args []string, stdout io.Writer) int {
 			parseArgs = append(parseArgs[:i+1], append([]string{"true"}, parseArgs[i+1:]...)...)
 		}
 	}
-	parsed, err := parseCoordinationCommandArgs(parseArgs, -1, "--project-root", "--format", "--input-json", "--active", "--section", "--adapter-id", "--timings")
+	parsed, err := parseCoordinationCommandArgs(parseArgs, -1, "--project-root", "--format", "--input-json", "--active", "--section", "--adapter-id", "--timings", "--guidance-offset")
 	if err != nil {
 		return doError(stdout, err, "")
 	}
@@ -54,6 +54,17 @@ func runDo(args []string, stdout io.Writer) int {
 		return doError(stdout, err, "")
 	}
 	var timings *doTimings
+	var guidanceOffsets []int
+	if value := parsed.option("--guidance-offset", ""); value != "" {
+		offset, parseErr := strconv.Atoi(value)
+		if parseErr != nil || offset < 0 || offset > doDeliveryGuidanceMaxOffset {
+			return doError(stdout, fmt.Errorf("--guidance-offset must be a bounded nonnegative integer"), "")
+		}
+		if command != "prepare" && command != "next" && command != "validate" {
+			return doError(stdout, fmt.Errorf("--guidance-offset is available for prepare, next, and validate"), "")
+		}
+		guidanceOffsets = []int{offset}
+	}
 	if value := parsed.option("--timings", ""); value != "" {
 		switch command {
 		case "start", "resume", "validate", "finish", "complete":
@@ -65,8 +76,11 @@ func runDo(args []string, stdout io.Writer) int {
 			return doError(stdout, fmt.Errorf("--timings is available for start, resume, validate, finish, and complete"), "")
 		}
 	}
-	reportError := func(err error, id string, schemas ...string) int {
-		env := doErrorEnvelope(err, id, schemas...)
+	reportError := func(err error, id string, hasSession bool) int {
+		env := doErrorEnvelope(err, id)
+		if (command == "complete" || command == "finish") && hasSession {
+			env.Data["guidance_argv"] = []string{"specify-runtime", "do", "validate", id, "--format", "json"}
+		}
 		for key, value := range timings.envelopeData() {
 			env.Data[key] = value
 		}
@@ -112,7 +126,7 @@ func runDo(args []string, stdout io.Writer) int {
 			return doError(stdout, err, "", "do-"+command+"-input")
 		}
 		if command == "prepare" {
-			data, err := doPrepare(root, input)
+			data, err := doPrepare(root, input, guidanceOffsets...)
 			if err != nil {
 				var external *doExternalInputError
 				if errors.As(err, &external) && input.Command != nil {
@@ -133,7 +147,7 @@ func runDo(args []string, stdout io.Writer) int {
 		}
 		session, err := doStart(root, input, timings)
 		if err != nil {
-			return reportError(err, input.SessionID)
+			return reportError(err, input.SessionID, false)
 		}
 		return doSessionEnvelope(stdout, session, "operation plan frozen; execute only through authorized native tools", nil, timings.envelopeData())
 	}
@@ -142,9 +156,15 @@ func runDo(args []string, stdout io.Writer) int {
 		if err != nil {
 			return doError(stdout, err, id)
 		}
-		data, err := doNext(root, session)
+		data, err := doNext(root, session, guidanceOffsets...)
 		if err != nil {
-			return doError(stdout, err, id)
+			env := doErrorEnvelope(err, id)
+			for _, field := range []string{"delivery_guidance", "delivery_guidance_page"} {
+				if value, ok := data[field]; ok {
+					env.Data[field] = value
+				}
+			}
+			return writeEnvelope(stdout, env)
 		}
 		return doSessionEnvelope(stdout, session, "next frozen operation packets; record started before calling tools", nil, data)
 	}
@@ -155,7 +175,7 @@ func runDo(args []string, stdout io.Writer) int {
 		}
 		session, err := doComplete(root, id, input, timings)
 		if err != nil {
-			return reportError(err, id)
+			return reportError(err, id, session.ID == id)
 		}
 		return doSessionEnvelope(stdout, session, "operation and method closeout completed", nil, timings.envelopeData())
 	}
@@ -166,7 +186,13 @@ func runDo(args []string, stdout io.Writer) int {
 		}
 		if command == "validate" {
 			validation := doValidate(root, session, true, timings)
-			return doSessionEnvelope(stdout, session, "operation evidence checked; tool observations remain agent-observed", &validation, timings.envelopeData())
+			data := timings.envelopeData()
+			if data == nil {
+				data = map[string]any{}
+			}
+			doAddGuidancePage(root, session.Definition, data, doGuidanceOffset(guidanceOffsets), "validate", id)
+			doAddExternalChangesReview(data, session, validation)
+			return doSessionEnvelope(stdout, session, "operation evidence checked; tool observations remain agent-observed", &validation, data)
 		}
 		section := parsed.option("--section", "")
 		if section != "" {
@@ -228,7 +254,7 @@ func runDo(args []string, stdout io.Writer) int {
 	release, err := doSessionLock(root, id)
 	lockTiming()
 	if err != nil {
-		return reportError(err, id)
+		return reportError(err, id, false)
 	}
 	defer release()
 	session, digest, err := loadDoSession(root, id)
@@ -253,7 +279,7 @@ func runDo(args []string, stdout io.Writer) int {
 		}
 	}
 	if err != nil {
-		return reportError(err, id)
+		return reportError(err, id, true)
 	}
 	return doSessionEnvelope(stdout, session, "operation checkpoint saved", nil, timings.envelopeData())
 }
@@ -368,6 +394,9 @@ func doSessionEnvelope(stdout io.Writer, session DoSession, summary string, vali
 	}
 	env.Data["session"] = map[string]any{"id": session.ID, "revision": session.Revision, "goal": session.Goal, "definition_digest": session.DefinitionDigest, "method_binding": session.MethodBinding, "work_id": session.WorkID, "work_fence": session.WorkFence, "write_scope": session.WriteScope, "output_scope": session.OutputScope, "execution_outcome": session.ExecutionOutcome, "knowledge_status": session.KnowledgeStatus, "blocker": session.Blocker, "attempt_count": len(session.Attempts), "latest_attempts": attempts, "validation": session.Validation, "knowledge": session.Knowledge}
 	env.Data["session_id"] = session.ID
+	if len(session.GuidanceDispositions) > 0 {
+		env.Data["guidance_dispositions"] = session.GuidanceDispositions
+	}
 	env.Data["revision"] = session.Revision
 	env.Data["work_id"] = session.WorkID
 	env.Data["work_fence"] = session.WorkFence
@@ -1056,6 +1085,9 @@ func doResume(root string, session DoSession, oldDigest string, input doResumeIn
 func doFinish(root string, session DoSession, oldDigest string, input doFinishInput, profiles ...*doTimings) (DoSession, error) {
 	timings := doTimingFrom(profiles)
 	if input.Blocker != nil {
+		if len(input.GuidanceDispositions) != 0 {
+			return session, fmt.Errorf("record guidance dispositions at validated closeout, not in an external blocker packet")
+		}
 		return doBlockFinish(root, session, oldDigest, input)
 	}
 	if session.Blocker != nil {
@@ -1067,7 +1099,8 @@ func doFinish(root string, session DoSession, oldDigest string, input doFinishIn
 	if input.KnowledgeStatus != "saved" && input.Knowledge != nil {
 		return session, fmt.Errorf("only saved knowledge may carry its verified receipt")
 	}
-	if session.ExecutionOutcome == "passed" && ((input.KnowledgeStatus == "pending") || (session.KnowledgeStatus == input.KnowledgeStatus && reflect.DeepEqual(session.Knowledge, input.Knowledge))) {
+	sameCompletion := session.ExecutionOutcome == "passed" && (input.KnowledgeStatus == "pending" || (session.KnowledgeStatus == input.KnowledgeStatus && reflect.DeepEqual(session.Knowledge, input.Knowledge)))
+	if sameCompletion && doGuidanceAlreadyRecorded(session.GuidanceDispositions, input.GuidanceDispositions) {
 		validation := doValidate(root, session, true, timings)
 		if validation.Status != "passed" {
 			return session, fmt.Errorf("previous completion is stale: %s", strings.Join(validation.Blockers, "; "))
@@ -1079,12 +1112,19 @@ func doFinish(root string, session DoSession, oldDigest string, input doFinishIn
 		}
 		return session, nil
 	}
+	if sameCompletion && session.KnowledgeStatus != "pending" {
+		return session, fmt.Errorf("completed guidance dispositions cannot be changed retroactively")
+	}
 	if input.ExpectedRevision != session.Revision {
 		return session, fmt.Errorf("session revision conflict")
 	}
 	validation := doValidate(root, session, true, timings)
 	if validation.Status != "passed" {
 		return session, fmt.Errorf("validation incomplete: %s", strings.Join(validation.Blockers, "; "))
+	}
+	dispositions, err := doMergeGuidanceDispositions(root, session, input.GuidanceDispositions)
+	if err != nil {
+		return session, err
 	}
 	if err := doRequireWork(root, session, timings); err != nil {
 		return session, err
@@ -1109,6 +1149,7 @@ func doFinish(root string, session DoSession, oldDigest string, input doFinishIn
 	session.ExecutionOutcome = "passed"
 	session.KnowledgeStatus = input.KnowledgeStatus
 	session.Knowledge = input.Knowledge
+	session.GuidanceDispositions = dispositions
 	session.Validation = &validation
 	session.Revision++
 	session.UpdatedAt = doNow()

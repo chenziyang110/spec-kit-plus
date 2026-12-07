@@ -73,8 +73,16 @@ instance. Verify the candidate in the current session. A stale base requires
 explicit reconciliation and cannot silently retarget to a concurrent revision.
 Find also exposes the pending proposal; `show --id` can show a standalone
 proposal and `proposal_diagnostics` identifies excluded invalid proposals.
-Treat prepare/closeout `delivery_guidance` as Learning advice. Keep verified
-deliverables bound to explicit checks and observed results.
+Review `delivery_guidance` before freezing checks and again before the final
+report. Closeout `do next` and `do validate` return advice even alongside
+validation blockers. Follow `delivery_guidance_page.next_argv` and inspect
+warnings when coverage is partial or unavailable. Confirm candidate notes and
+account for each applicable constraint in the deliverable or final handoff;
+explain exclusions or deferrals. On older runtimes page `learning list`
+without a product-name filter. For validated closeout the schema can accept
+optional `guidance_dispositions`, mapping a returned Learning ref to
+`applied`, `not_applicable`, or `deferred`. This is an agent report. Keep
+verified deliverables bound to explicit checks and observed results.
 
 Reinspect referenced scripts before native execution, including their side
 effects. Keep a bounded authorized source write scope separate from output
@@ -259,6 +267,7 @@ deliverables at stable product-specific paths. Generated scratch belongs in
 basis, and retained source edits in `write_scope`/`source_writes`. Bind a
 snapshot that the script actually consumes if the input must be verifiable later.
 
+If closeout exposes `external_changes_review`, inspect the listed paths first.
 For inspected unrelated unclaimed changes, `do resume` accepts
 `external_changes:{"paths":["exact/path"]}`, current `expected_revision` and
 typed `recovery` evidence, without `attempt_id`/`replan`. Runtime snapshots

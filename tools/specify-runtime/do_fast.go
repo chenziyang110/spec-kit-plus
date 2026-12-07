@@ -13,13 +13,14 @@ import (
 )
 
 type doCompleteInput struct {
-	ExpectedRevision int    `json:"expected_revision"`
-	ChangeSummary    string `json:"change_summary"`
+	ExpectedRevision     int               `json:"expected_revision"`
+	ChangeSummary        string            `json:"change_summary"`
+	GuidanceDispositions map[string]string `json:"guidance_dispositions,omitempty"`
 }
 
 // Preparing never starts Work or takes a write lock. The returned template is
 // still checked by start against the live method, sources, scopes, and owner.
-func doPrepare(root string, input doStartInput) (map[string]any, error) {
+func doPrepare(root string, input doStartInput, guidanceOffsets ...int) (map[string]any, error) {
 	compact := input.Command != nil
 	var err error
 	input, err = doExpandCommand(root, input)
@@ -137,7 +138,7 @@ func doPrepare(root string, input doStartInput) (map[string]any, error) {
 		}
 	}
 	data := map[string]any{"start_input": input, "definition_digest": definitionDigest, "method_digest": methodDigest, "source_fingerprint": fingerprint, "start_argv": []string{"specify-runtime", "do", "start", "--input-json", "-", "--format", "json"}}
-	doAddDeliveryGuidance(root, resolved, data)
+	doAddGuidancePage(root, resolved, data, doGuidanceOffset(guidanceOffsets), "prepare", "")
 	if len(resolved.ExternalInputs) > 0 {
 		data["protected_inputs"] = map[string]any{"bindings": resolved.ExternalInputs, "ready": true, "persistence": "binding names, environment names and digests only; no resolved paths or contents", "execution": "use do next protected_execution with the bundled protected process helper; child output is discarded"}
 	}
@@ -196,7 +197,7 @@ func doRetryRecoveryReady(root string, attempt DoAttempt) error {
 	return nil
 }
 
-func doNext(root string, session DoSession) (map[string]any, error) {
+func doNext(root string, session DoSession, guidanceOffsets ...int) (map[string]any, error) {
 	// Reject detached or edited caller objects; readiness is for one persisted
 	// checkpoint and does not silently jump to a newer revision.
 	current, _, err := loadDoSession(root, session.ID)
@@ -210,25 +211,37 @@ func doNext(root string, session DoSession) (map[string]any, error) {
 		return nil, fmt.Errorf("the current runtime platform differs from the frozen operation context")
 	}
 	terminal := session.ExecutionOutcome == "passed" && (session.KnowledgeStatus == "saved" || session.KnowledgeStatus == "not_applicable")
-	if err := doReadWorkOwner(root, session, "", "", !terminal); err != nil {
+	if err := doReadWorkOwner(root, session, "", "", !terminal && session.Blocker == nil); err != nil {
 		return nil, err
 	}
 	data := map[string]any{"session_id": session.ID, "revision": session.Revision, "definition_digest": session.DefinitionDigest, "definition_epoch": doCurrentDefinitionEpoch(session), "terminal": terminal, "ready": []map[string]any{}, "running": []map[string]any{}, "blocked": []map[string]any{}, "complete_ready": false}
+	addGuidance := func() {
+		doAddGuidancePage(root, session.Definition, data, doGuidanceOffset(guidanceOffsets), "next", session.ID)
+	}
 	if terminal {
 		if validation := doValidate(root, session, true); validation.Status != "passed" {
-			return nil, fmt.Errorf("previous completion is stale: %s", strings.Join(validation.Blockers, "; "))
+			addGuidance()
+			return data, fmt.Errorf("previous completion is stale: %s", strings.Join(validation.Blockers, "; "))
 		}
+		addGuidance()
 		return data, nil
 	}
 	if session.Blocker != nil {
 		data["blocked"] = []map[string]any{{"cause": session.Blocker.Cause, "resume_argv": []string{"specify-runtime", "do", "resume", session.ID, "--format", "json"}}}
+		if len(guidanceOffsets) != 0 || doRequiredObservationsRecorded(session.Definition, doLatestAttempts(session)) {
+			addGuidance()
+		}
 		return data, nil
 	}
 	_, fingerprint, _, _, err := doCaptureSource(root, session.Definition, session.WriteScope)
+	latest := doLatestAttempts(session)
 	if err != nil {
+		if len(guidanceOffsets) != 0 || doRequiredObservationsRecorded(session.Definition, latest) {
+			addGuidance()
+			return data, err
+		}
 		return nil, err
 	}
-	latest := doLatestAttempts(session)
 	ready, running, blocked := []map[string]any{}, []map[string]any{}, []map[string]any{}
 	roots := []string{}
 	for _, step := range session.Definition.Steps {
@@ -303,11 +316,13 @@ func doNext(root string, session DoSession) (map[string]any, error) {
 		ready = append(ready, entry)
 	}
 	data["ready"], data["running"], data["blocked"] = ready, running, blocked
+	if len(guidanceOffsets) != 0 ||
+		(len(ready) == 0 && len(running) == 0 && (len(blocked) == 0 || doRequiredObservationsRecorded(session.Definition, latest))) {
+		addGuidance()
+	}
 	if len(ready) == 0 && len(running) == 0 && len(blocked) == 0 {
 		validation := doValidate(root, session, true)
-		if validation.Status == "passed" || validation.sourceCloseoutReady {
-			doAddDeliveryGuidance(root, session.Definition, data)
-		}
+		doAddExternalChangesReview(data, session, validation)
 		if validation.Status == "passed" {
 			data["complete_ready"] = true
 			for key, value := range doCompletePacket(session) {
@@ -330,6 +345,7 @@ func doCompletePacket(session DoSession) map[string]any {
 	return map[string]any{
 		"complete_input":    map[string]any{"expected_revision": session.Revision},
 		"complete_required": []string{"change_summary"},
+		"complete_optional": []string{"guidance_dispositions"},
 		"complete_argv":     []string{"specify-runtime", "do", "complete", session.ID, "--input-json", "-", "--format", "json"},
 	}
 }
@@ -350,9 +366,13 @@ func doComplete(root, id string, input doCompleteInput, profiles ...*doTimings) 
 		return session, err
 	}
 	session, digest, err := loadDoSession(root, id)
-	if err == nil {
-		session, err = doFinish(root, session, digest, doFinishInput{ExpectedRevision: input.ExpectedRevision, KnowledgeStatus: "pending"}, timings)
+	if err != nil {
+		release()
+		return DoSession{}, err
 	}
+	session, err = doFinish(root, session, digest, doFinishInput{
+		ExpectedRevision: input.ExpectedRevision, KnowledgeStatus: "pending", GuidanceDispositions: input.GuidanceDispositions,
+	}, timings)
 	if err == nil && session.KnowledgeStatus == "pending" {
 		err = doRequireWork(root, session, timings)
 	}
@@ -390,7 +410,7 @@ func doComplete(root, id string, input doCompleteInput, profiles ...*doTimings) 
 	defer release()
 	session, digest, err = loadDoSession(root, id)
 	if err != nil {
-		return session, err
+		return DoSession{}, err
 	}
 	return doFinish(root, session, digest, doFinishInput{ExpectedRevision: session.Revision, KnowledgeStatus: "saved", Knowledge: &receipt}, timings)
 }
