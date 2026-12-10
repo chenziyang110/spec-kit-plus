@@ -239,6 +239,16 @@ source writers never carry. New checks execute. Preserve the original attempt,
 epoch and timing; artifact revalidation is not a new compile/package execution.
 Do not change a build action into an instance-only artifact check to publish it
 as a verified from-scratch method.
+
+For a failed argv-less `file` check with the wrong target, require
+`do.file-check-replan.v1`. Record failure without a process exit code or
+report. Use failed replan with `retain_verified: true` and change only
+`result_path` to a fresh file in the original output scope from the exact
+bound local-write producer's existing file receipt. Runtime re-observes the
+frozen target's metadata failure and rehashes the producer evidence. Exit
+zero alone cannot retain a producer. Run the corrected file check without
+substituting a command or copying protected values.
+
 Claim any new helper path through replan
 before writing it, then execute a frozen creation step with `source_writes`.
 Bind `script_ref` only to an existing file. Any helper already created must have

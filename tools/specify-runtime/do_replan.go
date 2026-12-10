@@ -210,6 +210,7 @@ func doReplan(root string, session DoSession, oldDigest string, input doResumeIn
 	var recovery DoRecovery
 	var extra []fileTransactionUpdate
 	var failed DoAttempt
+	var fileFailure *DoFileCheckFailure
 	if !unstarted {
 		if index < 0 {
 			return session, fmt.Errorf("replan requires an exact failed attempt in the current definition epoch")
@@ -221,10 +222,14 @@ func doReplan(root string, session DoSession, oldDigest string, input doResumeIn
 		if failed.Status != "failed" || failed.EvidenceOrigin != "agent_tool_observation" || failed.ToolCallID == "" || failed.TimedOut || failed.Cancelled {
 			return session, fmt.Errorf("replan requires an observed failure; interruption or a new suggestion is not a failed execution")
 		}
-		if err := doReplanVerifyFailure(root, session, failed); err != nil {
+		var err error
+		fileFailure, err = doReplanVerifyFailure(root, session, failed)
+		if err != nil {
 			return session, err
 		}
-		var err error
+		if fileFailure != nil && !input.Replan.RetainVerified {
+			return session, fmt.Errorf("metadata-only file replanning requires retain_verified and an exact result_path correction; otherwise retry the original check")
+		}
 		recovery, extra, err = doPrepareRecovery(root, session, input)
 		if err != nil {
 			return session, err
@@ -264,8 +269,18 @@ func doReplan(root string, session DoSession, oldDigest string, input doResumeIn
 	if definitionDigest == session.DefinitionDigest {
 		return session, fmt.Errorf("unchanged definition requires ordinary resume and retry, not replan")
 	}
+	contractDefinition := definition
+	if fileFailure != nil {
+		if err := doPlanFileCheckCorrection(root, session, failed, fileFailure, definition, template); err != nil {
+			return session, err
+		}
+		// The narrow, independently verified substitution is not a
+		// precedent for relaxing the incremental contract elsewhere.
+		contractDefinition = doDefinitionWithFileCheckPath(definition, failed.TargetID, fileFailure.Path)
+	}
+	correctingFile := fileFailure != nil
 	if unstarted || input.Replan.RetainVerified {
-		if err := doIncrementalContract(session.Definition, definition); err != nil {
+		if err := doIncrementalContract(session.Definition, contractDefinition); err != nil {
 			return session, err
 		}
 	}
@@ -286,6 +301,10 @@ func doReplan(root string, session DoSession, oldDigest string, input doResumeIn
 	if err != nil {
 		return session, err
 	}
+	if correctingFile && (!reflect.DeepEqual(uniqueSortedTrimmed(writeScope), uniqueSortedTrimmed(session.WriteScope)) ||
+		!reflect.DeepEqual(uniqueSortedTrimmed(outputScope), uniqueSortedTrimmed(session.OutputScope))) {
+		return session, fmt.Errorf("retained file check correction cannot change operation scopes")
+	}
 	if err := doValidateOperationScopes(definition, writeScope, outputScope); err != nil {
 		return session, err
 	}
@@ -299,6 +318,20 @@ func doReplan(root string, session DoSession, oldDigest string, input doResumeIn
 	sources, fingerprint, sourceRevision, dirty, err := doCaptureSourceAt(root, definition, workspace, timings, writeScope)
 	if err != nil {
 		return session, err
+	}
+	var retained []DoRetainedAttempt
+	if correctingFile {
+		if fingerprint != fileFailure.SourceFingerprint {
+			return session, fmt.Errorf("source or protected inputs changed during file check correction")
+		}
+		retained = doPlanRetained(root, session, definition, fingerprint)
+		found := false
+		for _, retainedAttempt := range retained {
+			found = found || retainedAttempt.AttemptID == fileFailure.ProducerAttemptID
+		}
+		if !found {
+			return session, fmt.Errorf("replacement file's exact producer receipt cannot be retained; inspect producer evidence before replanning")
+		}
 	}
 	current, currentDigest, err := loadDoSession(root, session.ID)
 	if err != nil || currentDigest != oldDigest || current.Revision != session.Revision || doDigest(current) != doDigest(session) {
@@ -319,8 +352,7 @@ func doReplan(root string, session DoSession, oldDigest string, input doResumeIn
 		return session, fmt.Errorf("source changed while replan claimed its scope; inspect the new source before retrying")
 	}
 	doEnsureDefinitionHistory(&session)
-	var retained []DoRetainedAttempt
-	if input.Replan.RetainVerified {
+	if input.Replan.RetainVerified && !correctingFile {
 		retained = doPlanRetained(root, session, definition, fingerprint)
 	}
 	session.Attempts = append([]DoAttempt{}, session.Attempts...)
@@ -347,6 +379,7 @@ func doReplan(root string, session DoSession, oldDigest string, input doResumeIn
 	epoch := DoDefinitionEpoch{Epoch: session.DefinitionEpoch, Definition: definition, DefinitionDigest: definitionDigest, Sources: sources, SourceFingerprint: fingerprint, SourceRevision: sourceRevision, DirtyPaths: dirty, WriteScope: writeScope, OutputScope: outputScope, FrozenAt: session.UpdatedAt, BasisOrigin: "runtime_source_capture", ReplanRequestID: input.Replan.RequestID, FailedAttemptID: failed.ID, Recovery: &recovery}
 	epoch.TemplateDefinition, epoch.TemplateDigest, epoch.Parameters = session.TemplateDefinition, session.TemplateDigest, session.Parameters
 	epoch.RetainedAttempts = retained
+	epoch.FileCheckFailure = fileFailure
 	if unstarted {
 		epoch.Recovery = nil
 	}
@@ -382,16 +415,19 @@ func doReplan(root string, session DoSession, oldDigest string, input doResumeIn
 	return session, doWriteSession(root, session, oldDigest, extra)
 }
 
-func doReplanVerifyFailure(root string, session DoSession, failed DoAttempt) error {
+func doReplanVerifyFailure(root string, session DoSession, failed DoAttempt) (*DoFileCheckFailure, error) {
 	if failed.NativeAction != nil {
-		return doVerifyNativeFailure(root, session, failed)
-	}
-	if len(failed.Argv) > 0 && failed.ExitCode != nil && *failed.ExitCode != 0 {
-		return nil
+		return nil, doVerifyNativeFailure(root, session, failed)
 	}
 	action, err := doFindAction(session, failed.Kind, failed.TargetID)
+	if err == nil && doIsFileInspection(action) {
+		return doVerifyFailedFileInspection(root, session, failed, action)
+	}
+	if len(failed.Argv) > 0 && failed.ExitCode != nil && *failed.ExitCode != 0 {
+		return nil, nil
+	}
 	if err != nil || action.check == nil || (action.check.Kind != "json" && action.check.Kind != "junit") {
-		return fmt.Errorf("a failed command needs its actual nonzero exit, or an inspection needs typed failing report evidence")
+		return nil, fmt.Errorf("a failed command needs its actual nonzero exit, or an inspection needs verified file or typed failing report evidence")
 	}
 	matched := false
 	for _, ref := range failed.Results {
@@ -399,21 +435,21 @@ func doReplanVerifyFailure(root string, session DoSession, failed DoAttempt) err
 			continue
 		}
 		if matched || !doScopeContains([]string{path.Join(path.Dir(doSessionRef(session.ID)), "evidence")}, ref.SnapshotRef) {
-			return fmt.Errorf("failed check must bind exactly one owned report snapshot")
+			return nil, fmt.Errorf("failed check must bind exactly one owned report snapshot")
 		}
 		matched = true
 		raw, err := secureProjectReadFile(root, ref.SnapshotRef)
 		if err != nil || int64(len(raw)) != ref.Size || doBytesDigest(raw) != ref.SnapshotSHA256 || ref.SHA256 != ref.SnapshotSHA256 {
-			return fmt.Errorf("failed check report snapshot is missing or changed")
+			return nil, fmt.Errorf("failed check report snapshot is missing or changed")
 		}
 	}
 	if !matched {
-		return fmt.Errorf("a failed inspection needs its exact typed report evidence before replan")
+		return nil, fmt.Errorf("a failed inspection needs its exact typed report evidence before replan")
 	}
 	if doCheckEvidence(root, *action.check, failed.Results, true) == nil {
-		return fmt.Errorf("the reported failure actually satisfies its frozen check; use ordinary retry")
+		return nil, fmt.Errorf("the reported failure actually satisfies its frozen check; use ordinary retry")
 	}
-	return nil
+	return nil, nil
 }
 
 func doReplanScope(root string, previous, requested []string) ([]string, error) {

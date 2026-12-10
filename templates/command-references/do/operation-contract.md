@@ -285,6 +285,15 @@ build is not another fast build. Do not rename compile/package actions into
 existing-artifact checks to make the plan pass or publish an instance-only
 recovery definition as a verified from-scratch method.
 
+For an argv-less `file` check targeting the wrong file, use
+`do.file-check-replan.v1`. Record the actual failed inspection without an
+exit code or report. In failed replan with `retain_verified: true`, change
+only that check's `result_path` to a fresh file in the existing output scope
+named by the exact unchanged local-write producer's recorded file receipt.
+Runtime re-observes the frozen metadata failure and rehashes the eligible
+producer receipt. An exit code alone is not enough. Run the corrected file
+check; never substitute an exit-code check or embed protected values.
+
 For a new helper outside the current write scope, replan to claim its exact path
 before creating it, and freeze its creation as a local-write step with explicit
 `source_writes`. A `script_ref` must name a real file when bound. If a helper

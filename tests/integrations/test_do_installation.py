@@ -94,6 +94,7 @@ def test_do_renders_for_every_skill_profile(key, profile, prefix, script_type, t
     assert reference.relative_to(project).as_posix() in manifest.files
     for required in ("DoSession", "do-record-input", "expected_revision", "source", "playbook", "evidence_ref", "evidence_text"):
         assert required in contract
+    assert "`do.file-check-replan.v1`" in contract
     assert f"integration key `{key}`" in contract
     assert "__AGENT__" not in content + contract
     if profile == "advanced":

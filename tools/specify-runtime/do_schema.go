@@ -76,7 +76,7 @@ func doResumeInputSchema() map[string]any {
 		"request_id": map[string]any{"type": "string", "pattern": doIDPattern.String()},
 		"definition": playbookDefinitionInputSchema(), "write_scope": replanScope, "output_scope": replanScope,
 	}, "request_id", "definition")
-	replan["description"] = "Default failed mode requires genuine failed attempt and inspected effects. Unstarted mode changes only unattempted actions and omits attempt_id/recovery. retain_verified allows original process observations through an unbroken immutable epoch chain with identical actions/source/dependencies and rehashed local results; excludes native/external/source mutation. Required dependency closure and exact outcome checks cannot weaken. History remains immutable; retained results are not new executions."
+	replan["description"] = "Default failed mode requires a genuine failed attempt and inspected effects. Unstarted mode changes only unattempted actions and omits attempt_id/recovery. retain_verified reuses eligible unchanged process observations through immutable epoch bindings and local receipt rehashes, without weakening required checks. An argv-less file failure uses runtime metadata; its only replan is a retained, path-only correction to a fresh file receipt from a bound producer within the original output scope."
 	paths := doSchemaStrings()
 	paths["minItems"], paths["maxItems"], paths["uniqueItems"] = 1, 128, true
 	external := doSchemaObject(map[string]any{"paths": paths}, "paths")

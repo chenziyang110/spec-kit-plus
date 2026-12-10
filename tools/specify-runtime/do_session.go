@@ -238,6 +238,7 @@ type DoDefinitionEpoch struct {
 	ReplanRequestID    string              `json:"replan_request_id,omitempty"`
 	FailedAttemptID    string              `json:"failed_attempt_id,omitempty"`
 	Recovery           *DoRecovery         `json:"recovery,omitempty"`
+	FileCheckFailure   *DoFileCheckFailure `json:"file_check_failure,omitempty"`
 	RetainedAttempts   []DoRetainedAttempt `json:"retained_attempts,omitempty"`
 }
 

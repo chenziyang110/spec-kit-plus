@@ -538,11 +538,23 @@ To adapt an action before it starts, use `replan.mode="unstarted"` with no
 failure is unnecessary. Either mode can request `retain_verified=true` to reuse
 eligible original process observations through a verified immutable epoch chain with unchanged actions,
 source basis and dependency bindings, backed by freshly rehashed local results.
-The full required dependency closure, outcome assertions and edges remain
-fixed. Native/external actions, source writers and broken evidence chains are
+Required dependency closure and outcome assertions must not be weakened.
+Native actions, external effects, source writers and broken evidence chains are
 excluded. New required checks run, and local outputs are rechecked before a new
 consumer starts. Retained receipts point to original observations; they neither
 rewrite history nor count as new executions. Every retained hop must remain verified; a missing hop invalidates reuse.
+
+If an argv-less `file` check selected the wrong path, require
+`do.file-check-replan.v1`. Record the actual failed inspection without an
+exit code or synthesized report. For the latest failed attempt, use failed
+replan with `retain_verified: true` and change only its `result_path`.
+Runtime re-observes the frozen target's actual metadata failure, such as a
+missing or stale file, with unchanged sources and protected inputs. The new
+path stays in the original output scope and must be fresh and named in a
+rehashable file receipt from the exact directly bound local-write producer.
+Run the corrected file check. Do not replace it with an exit-code check.
+A successful exit alone, or an artifact manually inspected outside the
+recorded producer receipt, cannot authorize retention.
 
 ### Resumable persistence and blockers
 

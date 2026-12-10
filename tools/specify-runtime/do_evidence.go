@@ -34,6 +34,18 @@ type doAction struct {
 
 const doObservationClockTolerance = 2 * time.Second
 
+func doEvidenceBoundary(attempt DoAttempt, latest map[string]DoAttempt, dependencies []string, registered time.Time) time.Time {
+	for _, dependency := range dependencies {
+		if prior, ok := latest[dependency]; ok && prior.Status == "passed" &&
+			attempt.DependencyAttempts[dependency] == prior.ID && doAttemptResultFingerprint(prior) == attempt.SourceFingerprint {
+			if start, err := time.Parse(time.RFC3339Nano, prior.RegisteredAt); err == nil && start.Before(registered) {
+				registered = start
+			}
+		}
+	}
+	return registered
+}
+
 func doFindAction(session DoSession, kind, id string) (doAction, error) {
 	if kind == "step" {
 		for _, step := range session.Definition.Steps {
@@ -186,15 +198,7 @@ func doApplyRecordEvent(root string, session DoSession, event doRecordEvent, pre
 	}
 	evidenceBoundary := registered
 	if action.check != nil {
-		latest := doLatestAttempts(session)
-		for _, dependency := range action.dependencies {
-			if prior, ok := latest[dependency]; ok && prior.Status == "passed" && doAttemptResultFingerprint(prior) == attempt.SourceFingerprint {
-				producerStart, e := time.Parse(time.RFC3339Nano, prior.RegisteredAt)
-				if e == nil && producerStart.Before(evidenceBoundary) {
-					evidenceBoundary = producerStart
-				}
-			}
-		}
+		evidenceBoundary = doEvidenceBoundary(attempt, doLatestAttempts(session), action.dependencies, registered)
 	}
 	if event.Status != "passed" && event.Status != "failed" && event.Status != "interrupted" {
 		return session, nil, fmt.Errorf("status must be passed, failed, or interrupted")
@@ -277,7 +281,7 @@ func doApplyRecordEvent(root string, session DoSession, event doRecordEvent, pre
 		if !info.Mode().IsRegular() || info.Size() == 0 || info.Size() > limit {
 			return session, nil, fmt.Errorf("evidence must be a nonempty regular file; reports/logs are limited to 2 MiB and file artifacts to 2 GiB")
 		}
-		if event.Status == "passed" && info.ModTime().Before(evidenceBoundary.Add(-2*time.Second)) {
+		if event.Status == "passed" && info.ModTime().Before(evidenceBoundary.Add(-doObservationClockTolerance)) {
 			return session, nil, fmt.Errorf("evidence file predates this attempt")
 		}
 		var raw []byte

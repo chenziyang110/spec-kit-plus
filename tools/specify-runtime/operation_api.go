@@ -10,6 +10,11 @@ type operationAPIContract struct {
 }
 
 var operationAPIContracts = map[string]operationAPIContract{
+	"do.file-check-replan.v1": {
+		usage:      "specify-runtime do resume <session-id> --input-json <object|-> --format json",
+		sideEffect: "capability-marker", schema: "do-resume-input",
+		input: "Record a genuine failed argv-less file check without an exit code or synthetic report. With replan.mode=failed and retain_verified=true change only that check's result_path to a fresh file in the original output scope, already bound by a directly dependent producer's eligible file receipt. Runtime re-observes the frozen failure using metadata only and rehashes the existing producer receipt. Execute the corrected file check before closeout.",
+	},
 	"sop.preview": {
 		usage:      teamSOPPreviewUsage,
 		sideEffect: "read-only", schema: "team-sop-bundle.v1",

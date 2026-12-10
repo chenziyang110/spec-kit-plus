@@ -1823,6 +1823,7 @@ func defaultCapabilities() []string {
 		"do.validate",
 		"do.finish",
 		"do.resume",
+		"do.file-check-replan.v1",
 		"do.scoped-recovery.v1",
 		"do.protected-inputs.v1",
 		"do.show",
@@ -2007,6 +2008,8 @@ func capabilitySummary(id string) string {
 		return "Close execution and knowledge persistence separately with revision checks."
 	case "do.resume":
 		return "Recover or explicitly replan a failed operation while preserving definition epochs, attempts, and scoped ownership."
+	case "do.file-check-replan.v1":
+		return "Recover a failed argv-less file check by validating its live metadata and the original producer's retained file receipt."
 	case "do.scoped-recovery.v1":
 		return "Bind public script inputs, inspect unrelated external changes and retain verified process evidence through immutable definition epochs."
 	case "do.protected-inputs.v1":
