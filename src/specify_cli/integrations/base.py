@@ -17,7 +17,6 @@ import importlib
 import inspect
 import json
 import re
-import shutil
 from abc import ABC
 from dataclasses import dataclass
 from pathlib import Path
@@ -29,6 +28,7 @@ from specify_cli.orchestration import (
     CapabilitySnapshot,
     describe_delegation_surface,
 )
+from .manifest import copy_managed_file
 
 if TYPE_CHECKING:
     from .manifest import IntegrationManifest
@@ -545,7 +545,7 @@ class IntegrationBase(ABC):
         """
         dest_dir.mkdir(parents=True, exist_ok=True)
         dst = dest_dir / filename
-        shutil.copy2(src, dst)
+        copy_managed_file(src, dst)
         return dst
 
     @staticmethod
@@ -643,7 +643,7 @@ class IntegrationBase(ABC):
                     if skipped_modified is not None:
                         skipped_modified.append(relative)
                     continue
-            shutil.copy2(src_script, dst_script)
+            copy_managed_file(src_script, dst_script)
             if dst_script.suffix == ".sh":
                 dst_script.chmod(dst_script.stat().st_mode | 0o111)
             self.record_file_in_manifest(dst_script, project_root, manifest)
@@ -3690,7 +3690,7 @@ class SkillsIntegration(IntegrationBase):
                     )
                 )
                 return
-            shutil.copy2(source, destination)
+            copy_managed_file(source, destination)
             self.record_file_in_manifest(destination, project_root, manifest)
             restored.append(destination)
 
@@ -3802,7 +3802,7 @@ class SkillsIntegration(IntegrationBase):
                     )
                     created.append(self.write_file_and_record(content, dst_file, project_root, manifest))
                     continue
-            shutil.copy2(src_file, dst_file)
+            copy_managed_file(src_file, dst_file)
             self.record_file_in_manifest(dst_file, project_root, manifest)
             created.append(dst_file)
         return created
@@ -4031,7 +4031,7 @@ class SkillsIntegration(IntegrationBase):
                         )
                     )
                     continue
-                shutil.copy2(support_file, destination)
+                copy_managed_file(support_file, destination)
                 self.record_file_in_manifest(destination, project_root, manifest)
                 created.append(destination)
             for shared_reference in shared_references:

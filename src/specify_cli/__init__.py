@@ -6056,7 +6056,7 @@ def _install_shared_infra(
     Returns ``True`` on success.
     """
     from .atomic_io import atomic_write_text
-    from .integrations.manifest import IntegrationManifest
+    from .integrations.manifest import IntegrationManifest, copy_managed_file
     from .launcher import (
         load_project_specify_launcher,
         render_project_launcher_placeholders,
@@ -6125,7 +6125,7 @@ def _install_shared_infra(
                     dst_path = dest_variant / rel_path
                     if should_write(dst_path):
                         dst_path.parent.mkdir(parents=True, exist_ok=True)
-                        shutil.copy2(src_path, dst_path)
+                        copy_managed_file(src_path, dst_path)
                         rel = dst_path.relative_to(project_path).as_posix()
                         manifest.record_existing(rel)
         shared_src = scripts_src / "shared"
@@ -6145,7 +6145,7 @@ def _install_shared_infra(
                     dst_path = dest_shared / rel_path
                     if should_write(dst_path):
                         dst_path.parent.mkdir(parents=True, exist_ok=True)
-                        shutil.copy2(src_path, dst_path)
+                        copy_managed_file(src_path, dst_path)
                         rel = dst_path.relative_to(project_path).as_posix()
                         manifest.record_existing(rel)
 
@@ -6179,7 +6179,7 @@ def _install_shared_infra(
             if not should_write(dst):
                 continue
 
-            shutil.copy2(src_path, dst)
+            copy_managed_file(src_path, dst)
             rel = dst.relative_to(project_path).as_posix()
             manifest.record_existing(rel)
             if rel_path.as_posix() == "project-handbook-template.md":
@@ -6211,7 +6211,7 @@ def _install_shared_infra(
                     if not should_write(dst):
                         continue
 
-                    shutil.copy2(src_path, dst)
+                    copy_managed_file(src_path, dst)
                     rel = dst.relative_to(project_path).as_posix()
                     manifest.record_existing(rel)
 
@@ -7198,6 +7198,7 @@ def init(
     tracker.add("shared-infra", "Install shared infrastructure")
 
     for key, label in [
+        ("launcher", "Bind Specify launcher"),
         ("project-cognition", "Install project cognition runtime"),
         ("chmod", "Ensure scripts executable"),
         ("constitution", "Constitution setup"),
@@ -7224,7 +7225,9 @@ def init(
             # rendered. Persist a source-bound launcher before setup so a fresh
             # project cannot accidentally bake the PATH-level `specify` command
             # into generated workflow guidance.
+            tracker.start("launcher")
             write_project_specify_launcher_config(project_path)
+            tracker.complete("launcher")
 
             tracker.start("project-cognition")
             try:
@@ -7437,9 +7440,18 @@ def init(
         except (typer.Exit, SystemExit):
             raise
         except Exception as e:
+            phase = next(
+                (step["label"] for step in tracker.steps if step["status"] == "running"),
+                "Finalize project",
+            )
             tracker.error("final", str(e))
+            failure_lines = [f"Initialization failed: {e}", f"Step: {phase}"]
+            if not here and project_path.is_dir():
+                # A project directory can gain files from another writer during
+                # setup. Do not recursively delete it after an install conflict.
+                failure_lines.append("Partial files were kept. Fix the error, then rerun init . from the project directory.")
             console.print(
-                _open_block("Failure", [f"Initialization failed: {e}"], accent="red")
+                _open_block("Failure", failure_lines, accent="red")
             )
             if debug:
                 _env_pairs = [
@@ -7455,8 +7467,6 @@ def init(
                 console.print(
                     _open_block("Debug Environment", env_lines, accent="magenta")
                 )
-            if not here and project_path.exists():
-                shutil.rmtree(project_path)
             raise typer.Exit(1)
         finally:
             pass

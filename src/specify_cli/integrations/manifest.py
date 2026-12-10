@@ -15,7 +15,9 @@ import errno
 import hashlib
 import json
 import os
+import shutil
 import stat
+import tempfile
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -23,6 +25,7 @@ from typing import Any
 
 from ..atomic_io import (
     _open_regular_state_file,
+    _regular_state_stat,
     atomic_write_bytes,
     atomic_write_text,
     interprocess_lock,
@@ -35,6 +38,9 @@ _TRANSIENT_FILE_ACCESS_ERRNOS = frozenset(
 )
 _TRANSIENT_FILE_ACCESS_WINERRORS = frozenset({32, 33})
 _FILE_WRITE_RETRY_DELAYS_SECONDS = (0.05, 0.1, 0.2, 0.4)
+# MoveFileEx can report access denied (5), rather than 1224, for a
+# memory-mapped destination. Retry these errors only at the Windows replace.
+_WINDOWS_REPLACE_RETRY_ERRORS = frozenset({5, 32, 33, 1224})
 
 
 def _write_bytes_with_retry(path: Path, content: bytes) -> None:
@@ -90,6 +96,79 @@ def _sha256(path: Path) -> str:
     """Hash an existing asset through the common bounded file reader."""
 
     return _hash_regular_file(path)
+
+
+def _copy_target_version(metadata: os.stat_result | None) -> tuple[int, ...] | None:
+    if metadata is None:
+        return None
+    return (
+        metadata.st_dev, metadata.st_ino, metadata.st_mode, metadata.st_size,
+        metadata.st_mtime_ns, metadata.st_ctime_ns,
+    )
+
+
+def copy_managed_file(source: Path, destination: Path) -> None:
+    """Copy a caller-approved install asset without truncating a Windows file.
+
+    Preserve ordinary copy2 behavior elsewhere. On Windows an unchanged file
+    needs no write, even if an editor has mapped it. For changed files preserve
+    copy2 metadata through a same-directory staging file before replacement.
+    """
+    if os.name != "nt":
+        shutil.copy2(source, destination)
+        return
+
+    target = safe_local_state_path(destination)
+    before = _regular_state_stat(target, missing_ok=True)
+    if before is not None and source.stat().st_size == before.st_size:
+        with source.open("rb") as bundled:
+            desired = hashlib.file_digest(bundled, "sha256").hexdigest()
+        if _hash_regular_file(target) == desired:
+            return
+
+    original = _copy_target_version(before)
+    with tempfile.NamedTemporaryFile(
+        dir=target.parent, prefix=".specify-install-", suffix=".tmp", delete=False,
+    ) as handle:
+        stage = Path(handle.name)
+    try:
+        try:
+            shutil.copy2(source, stage)
+        except OSError as error:
+            # The Windows copy fast path can return an error without any
+            # filename. Report the install target, not a random staging name.
+            raise OSError(
+                error.errno, f"Could not stage generated file: {error.strerror or error}",
+                os.fspath(target), getattr(error, "winerror", None),
+            ) from error
+        for attempt in range(len(_FILE_WRITE_RETRY_DELAYS_SECONDS) + 1):
+            safe_local_state_path(target)
+            if _copy_target_version(_regular_state_stat(target, missing_ok=True)) != original:
+                raise FileExistsError(
+                    errno.EEXIST, "Generated file changed during installation; retry after the other writer finishes",
+                    os.fspath(target),
+                )
+            try:
+                os.replace(stage, target)
+                return
+            except OSError as error:
+                winerror = getattr(error, "winerror", None)
+                if winerror not in _WINDOWS_REPLACE_RETRY_ERRORS:
+                    raise
+                if attempt == len(_FILE_WRITE_RETRY_DELAYS_SECONDS):
+                    raise OSError(
+                        error.errno,
+                        "Windows could not replace this generated file. Close the program using it "
+                        "or check file permissions, then rerun the command",
+                        os.fspath(target), winerror,
+                    ) from error
+                time.sleep(_FILE_WRITE_RETRY_DELAYS_SECONDS[attempt])
+    except BaseException as error:
+        try:
+            stage.unlink(missing_ok=True)
+        except OSError as cleanup_error:
+            error.add_note(f"Temporary install file cleanup failed: {stage}: {cleanup_error}")
+        raise
 
 
 def _matches_recorded_hash(path: Path, expected_hash: str) -> bool:

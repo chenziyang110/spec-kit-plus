@@ -310,6 +310,16 @@ The `.specify/scripts` directory will contain both `.sh` and `.ps1` scripts.
 
 ## Troubleshooting
 
+### Windows init cannot replace a file in use
+
+`WinError 1224` means Windows has an open memory mapping for a file. Re-running
+init leaves byte-identical managed copies in place and retries a short-lived
+lock when a copy actually needs updating. If it still fails, note the
+installation step and target path, close the program using that file or check
+its permissions, then rerun the same init command. Do not delete `.specify/`,
+your skill directories, or the runtime cache just to retry. If a named project
+was partially created, go into that directory and use `specify init .`.
+
 ### Project-pinned runtime is unavailable or inconsistent
 
 The Python runtime wrapper resolves the nearest ancestor containing `.specify`,

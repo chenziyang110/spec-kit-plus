@@ -3,12 +3,96 @@
 import errno
 import hashlib
 import json
+import mmap
 import os
 from pathlib import Path
 
 import pytest
 
-from specify_cli.integrations.manifest import IntegrationManifest, _sha256
+from specify_cli.integrations.manifest import IntegrationManifest, _sha256, copy_managed_file
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows mapped file semantics")
+def test_copy_managed_file_preserves_different_mapped_file(tmp_path, monkeypatch):
+    source = tmp_path / "bundled.ps1"
+    source.write_bytes(b"new content")
+    destination = tmp_path / "existing.ps1"
+    destination.write_bytes(b"old managed file")
+    monkeypatch.setattr("specify_cli.integrations.manifest.time.sleep", lambda _: None)
+
+    with destination.open("rb") as handle:
+        with mmap.mmap(handle.fileno(), 0, access=mmap.ACCESS_READ) as mapping:
+            with pytest.raises(OSError, match="Close the program using it") as locked:
+                copy_managed_file(source, destination)
+            assert Path(locked.value.filename) == destination
+            assert locked.value.winerror in {5, 32, 33, 1224}
+            assert destination.read_bytes() == mapping[:] == b"old managed file"
+    assert not list(tmp_path.glob(".specify-install-*.tmp"))
+    copy_managed_file(source, destination)
+    assert destination.read_bytes() == source.read_bytes()
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows-only replacement retry")
+def test_copy_managed_file_retries_winerror_1224_at_replace(tmp_path, monkeypatch):
+    source = tmp_path / "bundled.ps1"
+    source.write_bytes(b"new")
+    destination = tmp_path / "existing.ps1"
+    destination.write_bytes(b"old")
+    real_replace = os.replace
+    attempts, delays = [], []
+
+    def fail_once(stage, target):
+        assert target == destination
+        attempts.append(stage)
+        if len(attempts) == 1:
+            raise OSError(errno.EINVAL, "mapped file", str(target), 1224)
+        return real_replace(stage, target)
+
+    monkeypatch.setattr(os, "replace", fail_once)
+    monkeypatch.setattr("specify_cli.integrations.manifest.time.sleep", delays.append)
+    copy_managed_file(source, destination)
+    assert destination.read_bytes() == b"new"
+    assert len(attempts) == 2 and attempts[0] == attempts[1]
+    assert len(delays) == 1 and delays[0] > 0
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows-only staged copy")
+def test_copy_managed_file_reports_logical_target_for_pathless_stage_error(tmp_path, monkeypatch):
+    source = tmp_path / "bundled.ps1"
+    source.write_bytes(b"new")
+    destination = tmp_path / "existing.ps1"
+    destination.write_bytes(b"old")
+
+    def fail_copy(*_):
+        raise OSError(errno.EINVAL, "mapped file", None, 1224)
+
+    monkeypatch.setattr("specify_cli.integrations.manifest.shutil.copy2", fail_copy)
+    with pytest.raises(OSError, match="Could not stage generated file") as locked:
+        copy_managed_file(source, destination)
+    assert locked.value.winerror == 1224
+    assert Path(locked.value.filename) == destination
+    assert destination.read_bytes() == b"old"
+    assert not list(tmp_path.glob(".specify-install-*.tmp"))
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows-only staged copy")
+def test_copy_managed_file_preserves_a_concurrent_destination_write(tmp_path, monkeypatch):
+    from shutil import copy2
+
+    source = tmp_path / "bundled.ps1"
+    source.write_bytes(b"new")
+    destination = tmp_path / "existing.ps1"
+    destination.write_bytes(b"old")
+
+    def change_after_staging(source, stage):
+        copy2(source, stage)
+        destination.write_bytes(b"written by a concurrent process")
+
+    monkeypatch.setattr("specify_cli.integrations.manifest.shutil.copy2", change_after_staging)
+    with pytest.raises(FileExistsError, match="Generated file changed"):
+        copy_managed_file(source, destination)
+    assert destination.read_bytes() == b"written by a concurrent process"
+    assert not list(tmp_path.glob(".specify-install-*.tmp"))
 
 
 class TestManifestRecordFile:
