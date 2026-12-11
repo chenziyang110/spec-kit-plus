@@ -34,6 +34,9 @@ if TYPE_CHECKING:
     from .manifest import IntegrationManifest
 
 
+IMPLEMENTATION_RESTRAINT_PATH = Path("command-partials/common/implementation-restraint.md")
+
+
 EPISTEMIC_CONTRACT_GUIDANCE = (
     "Read and carry `epistemic_contract`; require `graph_role=route_candidate_only`, "
     "`fact_source_of_truth=live_repository`, `live_verification_required=true`, "
@@ -1623,6 +1626,19 @@ class IntegrationBase(ABC):
         return "\n".join(rendered_lines) + "\n\n"
 
     @staticmethod
+    def _include_implementation_restraint(content: str, templates_root: Path) -> str:
+        path = templates_root / IMPLEMENTATION_RESTRAINT_PATH
+        if not path.is_file():
+            return content
+        guidance = path.read_text(encoding="utf-8").strip()
+        if not guidance or guidance in content:
+            return content
+        frontmatter, body = IntegrationBase._split_frontmatter(content)
+        if frontmatter:
+            return f"---\n{frontmatter}---\n\n{guidance}\n\n{body.lstrip()}"
+        return f"{guidance}\n\n{content.lstrip()}"
+
+    @staticmethod
     def render_template_content(
         content: str,
         template_path: Path | None = None,
@@ -1638,6 +1654,9 @@ class IntegrationBase(ABC):
         )
 
         if template_path is not None and template_path.parent.name == "commands":
+            content = IntegrationBase._include_implementation_restraint(
+                content, template_path.parent.parent
+            )
             asset_contract_path = (
                 template_path.parent.parent
                 / "command-partials"
@@ -3177,6 +3196,14 @@ class SkillsIntegration(IntegrationBase):
                     processed_body = f"\n{contract.strip()}\n\n{processed_body.lstrip()}"
 
         from specify_cli.agents import CommandRegistrar
+
+        if (
+            commands_dir is not None
+            and CommandRegistrar.is_user_invoked_workflow_skill(skill_name)
+        ):
+            processed_body = "\n" + self._include_implementation_restraint(
+                processed_body, commands_dir.parent
+            ).lstrip("\r\n")
 
         if apply_invocation_conventions:
             processed_body = CommandRegistrar.apply_skill_invocation_conventions(

@@ -35,6 +35,31 @@ Keep repository maintenance guidance here or in the unmanaged portion of
 - User/operator docs: `README.md`, `PROJECT-HANDBOOK.md`, `templates/project-handbook-template.md`
 - Core regression families: `tests/test_alignment_templates.py`, `tests/integrations/**`, `tests/contract/**`, and `tests/hooks/**`
 
+### Implementation restraint
+
+Keep the product rule in
+[`implementation-restraint.md`](../../templates/command-partials/common/implementation-restraint.md).
+The shared Classic and Advanced renderers include it in workflow entrypoints;
+Python init and both shell context updaters include the same text in the
+existing managed block. The normal handoff and diff review carry the rule
+without a new workflow or validation gate. Do not overwrite user-authored
+context or rewrite custom prompts outside the built-in catalog.
+
+For behavior checks, pair a redundant downstream check on an already
+validated value with a real untrusted-input case that must still fail. A
+retry also needs an actual transient failure and safe retry semantics; a
+mandatory compatibility path is not speculative. New systems, large
+refactors, migrations, and risk-driven hardening may need more implementation
+or broader checks. Check that the requested behavior still passes, not
+merely that the diff is smaller. Installation tests prove distribution, not
+how often a particular model follows the rule.
+
+The rule draws on the
+[Karpathy-inspired coding guidelines](https://github.com/multica-ai/andrej-karpathy-skills/blob/main/CLAUDE.md),
+[Ponytail](https://github.com/DietrichGebert/ponytail/blob/main/AGENTS.md),
+and [Anthropic's Code Simplifier](https://github.com/anthropics/claude-plugins-official/blob/main/plugins/code-simplifier/agents/code-simplifier.md).
+It uses independently written guidance, not an installed third-party skill.
+
 ### Install, Generated Asset, Hook, and CLI Surfaces
 
 - `specify init` and integration install behavior lives in `src/specify_cli/__init__.py`, `src/specify_cli/integrations/base.py`, `src/specify_cli/integrations/**`, `src/specify_cli/agents.py`, and `src/specify_cli/launcher.py`.

@@ -694,3 +694,46 @@ def test_powershell_script_updates_trae_project_rules_file(
     assert trae_rules.exists()
     assert BLOCK_START in _read_utf8_without_bom(trae_rules)
     assert not (repo / ".trae" / "rules" / "AGENTS.md").exists()
+
+
+@pytest.mark.parametrize(
+    ("shell", "agent", "filename"),
+    [
+        ("bash", "codex", "AGENTS.md"),
+        ("powershell", "claude", "CLAUDE.md"),
+    ],
+)
+def test_context_refresh_retains_exact_implementation_restraint_once(
+    tmp_path: Path, shell: str, agent: str, filename: str
+) -> None:
+    if shell == "bash":
+        if shutil.which("bash") is None:
+            pytest.skip("Bash is not installed")
+        run = _run_bash_update
+    else:
+        if POWERSHELL is None:
+            pytest.skip("PowerShell is not installed")
+        run = _run_powershell_update
+
+    _seed_repo(tmp_path)
+    relative = Path("command-partials/common/implementation-restraint.md")
+    fragment = tmp_path / ".specify" / "templates" / relative
+    fragment.parent.mkdir(parents=True)
+    shutil.copyfile(REPO_ROOT / "templates" / relative, fragment)
+    restraint = fragment.read_text(encoding="utf-8").strip()
+    context = tmp_path / filename
+    user_note = "# Local rules\n\nKeep this project note.\n\n"
+    context.write_text(
+        f"{user_note}{BLOCK_START}\nOld guidance\n{BLOCK_END}\n", encoding="utf-8"
+    )
+
+    for _ in range(2):
+        result = run(tmp_path, agent)
+        assert result.returncode == 0, result.stdout + result.stderr
+        content = context.read_text(encoding="utf-8")
+        assert content.startswith(user_note)
+        assert "Old guidance" not in content
+        assert content.count(BLOCK_START) == content.count(BLOCK_END) == 1
+        managed = content.split(BLOCK_START, 1)[1].split(BLOCK_END, 1)[0]
+        assert restraint in managed
+        assert managed.count("## Keep Implementation Proportional") == 1

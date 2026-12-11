@@ -133,6 +133,24 @@ flowchart LR
 
 The generated `ask` workflow is read-only, evidence-backed project Q&A. `prd-scan -> prd-build` reconstructs current product documentation from an existing repository and is a peer workflow, not an automatic handoff to `plan`.
 
+### Keep implementation proportional
+
+Every built-in Classic and Advanced entrypoint carries the same short
+[implementation rule](templates/command-partials/common/implementation-restraint.md).
+Agents that load the managed project context (such as Codex via `AGENTS.md`)
+also receive it in ordinary tasks, without invoking a workflow. Start with
+the existing implementation and verified context. Add a guard, retry, or
+compatibility path for a current requirement or credible failure, not a
+hypothetical future use. This is not a size limit: migrations, new systems,
+and performance or security changes still get the design and verification
+they need. Keep real trust-boundary checks, data protection, and required
+compatibility. There is no extra stage, configuration, or approval.
+
+For existing installations, [regenerate the installed profile](docs/upgrade.md#3-regenerate-or-add-a-workflow-profile)
+to refresh previously generated entrypoints. A host must load its context file
+for the rule to apply outside a workflow; the generic integration only installs
+command prompts.
+
 ## Reusable Project Operations
 
 `sp-do` (Classic) and `spx-do` (Advanced) turn repeated project operations into

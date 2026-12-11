@@ -1,0 +1,6 @@
+## Keep Implementation Proportional
+
+- Deliver the full requested software outcome. Choose the simplest design that meets the scope and risk, not the fewest lines or files. Greenfield work, migrations, refactors, performance targets, and hardening can justify new components and broader verification.
+- Reuse still-current, verified context and existing code when it fits. Verify an existing solution instead of adding code only when it already meets the whole request. Add guards, retries, fallbacks, options, or abstractions for current requirements, credible risks, or demonstrated duplication, not hypothetical future use. Do not mask unresolved failures as success.
+- Keep or add necessary trust-boundary validation, authorization, privacy, integrity, concurrency and recovery safeguards, and supported compatibility. Omit duplicate checks only when an invariant is established and no distinct boundary or guarantee calls for them.
+- In planning and review, apply this to proposals and authorized artifacts without expanding write scope. For code changes, carry it through the existing handoff and diff review. Preserve workflow gates and use verification proportionate to the change, including affected consumers and relevant failure paths. This adds no workflow, approval, artifact, or authority.

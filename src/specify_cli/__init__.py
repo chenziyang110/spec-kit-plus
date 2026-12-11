@@ -2390,8 +2390,15 @@ def _preferred_newline(text: str) -> str:
 
 
 def _render_spec_kit_managed_block(*, project_root: Path, newline: str) -> str:
+    from .integrations.base import IMPLEMENTATION_RESTRAINT_PATH
     from .launcher import render_project_launcher_placeholders
 
+    restraint_path = project_root / ".specify" / "templates" / IMPLEMENTATION_RESTRAINT_PATH
+    restraint_lines = (
+        restraint_path.read_text(encoding="utf-8").strip().splitlines()
+        if restraint_path.is_file()
+        else []
+    )
     template = newline.join(
         [
             SPEC_KIT_BLOCK_START,
@@ -2406,6 +2413,7 @@ def _render_spec_kit_managed_block(*, project_root: Path, newline: str) -> str:
             "- When existing-system truth matters, use project cognition before broad source inspection and use its results to narrow live reads.",
             "- Run `{{specify-subcmd:specify-runtime learning start --command <workflow> --format json}}` before non-trivial decisions that depend on local conventions, constraints, or past lessons; expand only selected matching Learning through `show_argv`.",
             "",
+            *(restraint_lines + [""] if restraint_lines else []),
             "## Workflow Invocation Boundary",
             "",
             "- All `sp-*` and `spx-*` workflow skills are user-invoked only.",

@@ -145,6 +145,7 @@ is_managed_agents_file() {
 }
 
 render_speckit_managed_block() {
+    local restraint_file="$REPO_ROOT/.specify/templates/command-partials/common/implementation-restraint.md"
     cat <<'EOF'
 <!-- SPEC-KIT:BEGIN -->
 ## Spec Kit Plus Managed Rules
@@ -157,6 +158,11 @@ render_speckit_managed_block() {
 - Project cognition and Project Learning are always available, even without an active `sp-*` workflow.
 - When existing-system truth matters, use project cognition before broad source inspection and use its results to narrow live reads.
 - Run `{{specify-runtime-cli}} learning start --command <workflow> --format json` before non-trivial decisions that depend on local conventions, constraints, or past lessons; expand only selected matching Learning through `show_argv`.
+EOF
+    if [[ -f "$restraint_file" ]]; then
+        printf '\n%s\n' "$(cat "$restraint_file")"
+    fi
+    cat <<'EOF'
 
 ## Document and Asset Placement
 

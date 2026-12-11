@@ -133,6 +133,17 @@ function Get-SpecKitManagedBlock {
         [string]$Newline = "`n"
     )
 
+    $restraintPath = Join-Path $REPO_ROOT '.specify/templates/command-partials/common/implementation-restraint.md'
+    $restraintLines = @(
+        if (Test-Path -LiteralPath $restraintPath -PathType Leaf) {
+            $restraint = [string](Get-Content -LiteralPath $restraintPath -Raw -Encoding utf8)
+            if ($restraint.Trim()) {
+                $restraint.Trim() -split '\r\n|\n|\r'
+                ''
+            }
+        }
+    )
+
     $template = (
         @(
             '<!-- SPEC-KIT:BEGIN -->'
@@ -147,6 +158,7 @@ function Get-SpecKitManagedBlock {
             '- When existing-system truth matters, use project cognition before broad source inspection and use its results to narrow live reads.'
             '- Run `{{specify-runtime-cli}} learning start --command <workflow> --format json` before non-trivial decisions that depend on local conventions, constraints, or past lessons; expand only selected matching Learning through `show_argv`.'
             ''
+            $restraintLines
             '## Document and Asset Placement'
             ''
             '- Before retaining a document, report, media asset, or temporary file, use `{{specify-runtime-cli}} assets route --purpose <purpose> --path <candidate-project-relative-path> --format json`. Follow the existing owner and optional `.asset-policy.json`; `.specify/templates/asset-policy.json` is the customization template. Source/native filenames and registered workflow artifacts retain their original owners and paths.'
