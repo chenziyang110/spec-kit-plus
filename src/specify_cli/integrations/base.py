@@ -16,6 +16,7 @@ from __future__ import annotations
 import importlib
 import inspect
 import json
+import logging
 import re
 from abc import ABC
 from dataclasses import dataclass
@@ -634,6 +635,8 @@ class IntegrationBase(ABC):
             return created
         modified = set(manifest.check_modified()) if preserve_modified else set()
         scripts_dest = project_root / ".specify" / "integrations" / self.key / "scripts"
+        if preserve_modified:
+            scripts_dest = safe_local_state_path(scripts_dest, root=project_root)
         scripts_dest.mkdir(parents=True, exist_ok=True)
 
         for src_script in sorted(scripts_src.iterdir()):
@@ -2933,8 +2936,8 @@ class SkillsIntegration(IntegrationBase):
         parsed_options: dict[str, Any] | None,
         *,
         replacing_manifest: IntegrationManifest | None = None,
-    ) -> Path:
-        """Choose the layout and reserve every generated skill namespace."""
+    ) -> tuple[Path, dict[str, str]]:
+        """Choose the layout, reserve workflows, and report skipped passive bundles."""
         from .skill_layout import preflight_skill_install
 
         requested = (parsed_options or {}).get("skills_layout")
@@ -2949,6 +2952,7 @@ class SkillsIntegration(IntegrationBase):
         if requested == "native" and installed == "shared" and native != shared:
             raise ValueError("Run specify integration migrate-skills --skills-layout native first.")
         skills_dir = shared if layout == "shared" else native
+        skipped_passive: dict[str, str] = {}
 
         # Keep historical behavior for direct native-only adapters. Apply the
         # ownership check whenever the same adapter can write to shared storage.
@@ -2959,27 +2963,33 @@ class SkillsIntegration(IntegrationBase):
                 for template in self.list_command_templates()
                 if profile == "classic" or template.stem in self.ADVANCED_CLASSIC_COMPANION_COMMANDS
             }
+            passive_roots: dict[str, str] = {}
             if profile == "classic":
-                names.update(path.name for path in self.list_passive_skill_templates())
+                passive_roots = {path.name: path.name for path in self.list_passive_skill_templates()}
             else:
                 names.update(path.name for path in self.list_advanced_skill_templates())
                 names.add("references")
             if (self.config or {}).get("flat_project_skills"):
                 names.update(f"{name}.md" for name in tuple(names) if name != "references")
-            preflight_skill_install(
-                project_root, manifest, skills_dir, names,
-                replacing_manifest=replacing_manifest,
-            )
+                passive_roots.update({f"{name}.md": name for name in tuple(passive_roots)})
+            optional_roots = passive_roots.keys() - names
+            names.update(optional_roots)
+            destinations = [skills_dir]
             # Some loaders prefer the legacy directory, while others show both
             # same-named entries. Do not install a shadowed workflow.
             if self.reads_shared_project_skills and native != shared:
-                alternate = native if skills_dir == shared else shared
-                preflight_skill_install(
-                    project_root, manifest, alternate, names,
+                destinations.append(native if skills_dir == shared else shared)
+            for destination in destinations:
+                blocked = preflight_skill_install(
+                    project_root, manifest, destination, names,
                     replacing_manifest=replacing_manifest,
+                    optional_roots=optional_roots,
+                )
+                skipped_passive.update(
+                    (passive_roots[name], reason) for name, reason in blocked.items()
                 )
         manifest.skill_layout = layout
-        return skills_dir
+        return skills_dir, skipped_passive
 
     def shared_passive_skills_dir(self) -> Path | None:
         """Return path to the shared passive skill template directory."""
@@ -4117,7 +4127,24 @@ class SkillsIntegration(IntegrationBase):
 
         if self.reads_shared_project_skills:
             with skill_layout_lock(project_root):
-                return self._install_skill_profile(project_root, manifest, parsed_options, **opts)
+                if not opts.get("reconcile_install"):
+                    return self._install_skill_profile(project_root, manifest, parsed_options, **opts)
+                previous_files = manifest.files
+                try:
+                    created = self._install_skill_profile(project_root, manifest, parsed_options, **opts)
+                except (Exception, KeyboardInterrupt) as error:
+                    # Keep ownership of writes that already succeeded, or the
+                    # next init would mistake them for user edits or foreign files.
+                    if manifest.files != previous_files:
+                        try:
+                            manifest.save()
+                        except Exception as checkpoint_error:
+                            raise RuntimeError(
+                                f"{error}; unable to record partial installation: {checkpoint_error}"
+                            ) from error
+                    raise
+                manifest.save()
+                return created
         return self._install_skill_profile(project_root, manifest, parsed_options, **opts)
 
     def _install_skill_profile(
@@ -4149,7 +4176,8 @@ class SkillsIntegration(IntegrationBase):
                 f"project_root ({project_root_resolved})"
             )
 
-        skills_dir = self.prepare_skill_install(project_root, manifest, parsed_options).resolve()
+        skills_dir, skipped_passive = self.prepare_skill_install(project_root, manifest, parsed_options)
+        skills_dir = skills_dir.resolve()
         try:
             skills_dir.relative_to(project_root_resolved)
         except ValueError as exc:
@@ -4160,6 +4188,11 @@ class SkillsIntegration(IntegrationBase):
 
         self.remove_retired_passive_skills(project_root, manifest, skills_dir)
         self.remove_retired_workflow_skills(project_root, manifest, skills_dir)
+        if skipped_passive:
+            logging.getLogger(__name__).warning(
+                "Kept existing skills; skipped only the bundled passive copies:\n%s",
+                "\n".join(f"  {name}: {reason}" for name, reason in sorted(skipped_passive.items())),
+            )
 
         script_type = opts.get("script_type", "sh")
         arg_placeholder = (
@@ -4226,6 +4259,8 @@ class SkillsIntegration(IntegrationBase):
             )
 
         for template_dir in passive_templates:
+            if template_dir.name in skipped_passive:
+                continue
             raw = (template_dir / "SKILL.md").read_text(encoding="utf-8")
             skill_name = template_dir.name
             frontmatter = self._parse_skill_frontmatter(raw)
@@ -4261,13 +4296,16 @@ class SkillsIntegration(IntegrationBase):
                 )
             )
 
-        self.augment_generated_skills(
-            created,
-            project_root,
-            manifest,
-            skills_dir,
-        )
-        created.extend(self.install_scripts(project_root, manifest))
+        previous_scope = getattr(self, "_repair_augmentation_paths", None)
+        self._repair_augmentation_paths = frozenset(created)
+        try:
+            self.augment_generated_skills(created, project_root, manifest, skills_dir)
+        finally:
+            self._repair_augmentation_paths = previous_scope
+        created.extend(self.install_scripts(
+            project_root, manifest,
+            preserve_modified=bool(opts.get("reconcile_install")),
+        ))
         return created
 
     def finalize_native_skill_files(

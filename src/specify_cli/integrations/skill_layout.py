@@ -28,6 +28,10 @@ from .manifest import (
 )
 
 
+class SkillInstallConflict(ValueError):
+    """A planned skill is occupied; an installer can leave its profile intact."""
+
+
 @contextmanager
 def skill_layout_lock(project_root: Path) -> Iterator[None]:
     """Serialize cooperating layout writers for this project across agents."""
@@ -110,18 +114,20 @@ def preflight_skill_install(
     planned_roots: Iterable[str | Path],
     *,
     replacing_manifest: IntegrationManifest | None = None,
-) -> None:
+    optional_roots: Iterable[str] = (),
+) -> dict[str, str]:
     """Check each planned skill and all of its sidecars before installation.
 
     Peer claims also reserve missing paths. A switch may explicitly supply the
     outgoing manifest, whose files still have to match their recorded hashes.
-    This is a read-only observation. Layout writers should hold the project
-    lock around preflight and the ensuing writes.
+    Return local conflicts for optional roots instead of authorizing writes
+    there. Required roots, the destination itself, and manifest errors still
+    fail closed. Layout writers should hold the project lock across both steps.
     """
     root = safe_local_state_path(project_root)
     directories = _planned_directories(root, skills_dir, planned_roots)
     if not directories:
-        return
+        return {}
     owners = [_manifest_assets(manifest, root)]
     if replacing_manifest is not None:
         owners.append(_manifest_assets(replacing_manifest, root))
@@ -130,18 +136,25 @@ def preflight_skill_install(
         manifest.manifest_path,
         replacing_manifest=replacing_manifest.manifest_path if replacing_manifest else None,
     )
+    # Compare case-only aliases as well: macOS and Windows loaders may see
+    # them as the same skill even when the manifest spelling differs.
+    peer_paths = [(Path(peer), Path(peer.casefold())) for peer in sorted(peers)]
+    optional = set(optional_roots)
+    blocked: dict[str, str] = {}
     for directory in directories:
         directory_alias = Path(os.fspath(directory).casefold())
-        for peer in peers:
-            claimed = Path(peer)
-            # Case-only aliases can identify the same asset on macOS and Windows.
-            claim_alias = Path(os.fspath(claimed).casefold())
-            directory_alias = Path(os.fspath(directory).casefold())
-            if claim_alias.is_relative_to(directory_alias) or directory_alias.is_relative_to(claim_alias):
-                relative = claimed.relative_to(root)
-                raise ValueError(f"Skill layout conflicts with another integration's file: {relative}")
-        if _directory(directory, root):
-            _check_owned_tree(directory, root, owners)
+        try:
+            for claimed, claim_alias in peer_paths:
+                if claim_alias.is_relative_to(directory_alias) or directory_alias.is_relative_to(claim_alias):
+                    relative = claimed.relative_to(root)
+                    raise ValueError(f"Skill layout conflicts with another integration's file: {relative}")
+            if _directory(directory, root):
+                _check_owned_tree(directory, root, owners)
+        except ValueError as exc:
+            if directory.name not in optional:
+                raise SkillInstallConflict(str(exc)) from exc
+            blocked[directory.name] = str(exc)
+    return blocked
 
 
 @dataclass(frozen=True)

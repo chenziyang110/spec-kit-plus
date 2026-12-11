@@ -130,13 +130,15 @@ class CodexIntegration(SkillsIntegration):
     ) -> list[Path]:
         # Run base setup which handles the core sp-skill creation and default augmentation
         # for implement, debug, quick, plan, tasks, etc.
-        self._remove_misplaced_claude_hook_artifacts(project_root)
-        return super().setup(
+        created = super().setup(
             project_root,
             manifest,
             parsed_options=parsed_options,
             **opts,
         )
+        if not opts.get("reconcile_install"):
+            self._remove_misplaced_claude_hook_artifacts(project_root)
+        return created
 
     def teardown(
         self,

@@ -171,6 +171,33 @@ reported recovery route below.
 
 ## 3. Regenerate or Add a Workflow Profile
 
+### Install or update in place with one command
+
+Run `specify init . --ai codex` from the project root with a CLI version
+that includes in-place reconciliation. With `uvx --from`, use a release tag
+that includes the fix; earlier tags still run their original installers.
+A new setup defaults to Classic and the platform's script type; an existing
+setup reuses its script and refreshes all recorded profiles unless you select
+a profile explicitly. No extra confirmation or `--force` is needed. It does
+not create Git history in a populated directory or require a working Codex
+executable to scaffold the project.
+
+The installer updates project-managed assets and the managed block in
+`AGENTS.md`. It preserves custom Skills and user-written context. An optional
+bundled skill collision is reported and skipped. If a required workflow
+profile has a conflict, its files are left untouched while the installer
+continues updating other profiles, shared assets, and the managed context.
+If a required profile or the pinned runtime could not be refreshed, init
+reports `PARTIAL` (exit code 10); fix the reported prerequisite and rerun the
+same command. Invalid ownership metadata and unsafe paths are not reset or
+overwritten automatically.
+
+If a different active integration owns conflicting workflow Skills in the
+shared layout, init reports the conflicting path and recommends
+`specify integration switch <key>` before refreshing any project assets.
+
+### Explicit regeneration
+
 Use a full init pass when you intentionally need to add an integration, add the
 other workflow profile, or regenerate catalog surfaces that repair cannot
 reconstruct:
@@ -192,6 +219,11 @@ and agent-native workflow surfaces.
 Classic and Advanced installs are additive for skills-based integrations:
 
 - Classic installs the full `sp-*` workflow and passive-skill surfaces.
+- A Classic install in a shared-capable integration reports and skips a
+  bundled passive skill when its name is occupied in either visible layout.
+  It keeps the existing skill and its sidecars under their original ownership.
+  A conflicting required `sp-*` or `spx-*` workflow still blocks installation;
+  `--force` does not transfer ownership.
 - Advanced installs the independent `spx-*` catalog plus the unchanged Classic
   `sp-map-scan`, `sp-map-build`, and `sp-map-update` companions.
 - Re-running init for the other profile should preserve both installed profile
@@ -222,6 +254,13 @@ before running `specify integration switch <key>`. By default, switching
 removes unchanged files owned by the outgoing integration, preserves modified
 files, and makes the selected integration active. Review the resulting diff
 before migrating.
+
+Switching checks dormant target Skill files before removing the active
+integration. If the target is incomplete, restore the reported files from a
+backup, then retry. If none of the target's recorded Skill files remain and
+the manifest owns no other live assets, archive that target's
+`.specify/integrations/<key>.manifest.json` outside the integrations directory
+before retrying. Leave the active integration's manifest and files in place.
 
 The command moves the profiles and supporting files tracked by the active
 integration. It leaves independently managed skills in place and stops if a

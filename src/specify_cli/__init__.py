@@ -2442,7 +2442,12 @@ def _render_spec_kit_managed_block(*, project_root: Path, newline: str) -> str:
 
 
 def _upsert_spec_kit_managed_block(target_path: Path, *, project_root: Path) -> bool:
-    content = target_path.read_text(encoding="utf-8") if target_path.exists() else ""
+    from .atomic_io import atomic_write_bytes, read_local_state_bytes
+
+    try:
+        content = read_local_state_bytes(target_path, root=project_root).decode("utf-8")
+    except FileNotFoundError:
+        content = ""
     raw_start_count = content.count(SPEC_KIT_BLOCK_START)
     raw_end_count = content.count(SPEC_KIT_BLOCK_END)
     complete_blocks = list(
@@ -2487,7 +2492,7 @@ def _upsert_spec_kit_managed_block(target_path: Path, *, project_root: Path) -> 
         return False
 
     target_path.parent.mkdir(parents=True, exist_ok=True)
-    target_path.write_bytes(updated.encode("utf-8"))
+    atomic_write_bytes(target_path, updated.encode("utf-8"))
     return True
 
 
@@ -6122,7 +6127,7 @@ def _install_shared_infra(
     in ``speckit.manifest.json``.
     Returns ``True`` on success.
     """
-    from .atomic_io import atomic_write_text
+    from .atomic_io import atomic_write_text, safe_local_state_path
     from .integrations.manifest import IntegrationManifest, copy_managed_file
     from .launcher import (
         load_project_specify_launcher,
@@ -6158,6 +6163,7 @@ def _install_shared_infra(
         relative = destination.relative_to(project_path).as_posix()
         present = destination.exists() or destination.is_symlink()
         if not present:
+            safe_local_state_path(destination, root=project_path)
             return True
         if not overwrite_existing:
             skipped_files.append(relative)
@@ -6176,12 +6182,12 @@ def _install_shared_infra(
         return False
 
     if scripts_src.is_dir():
-        dest_scripts = project_path / ".specify" / "scripts"
+        dest_scripts = safe_local_state_path(project_path / ".specify" / "scripts", root=project_path)
         dest_scripts.mkdir(parents=True, exist_ok=True)
         variant_dir = "bash" if script_type == "sh" else "powershell"
         variant_src = scripts_src / variant_dir
         if variant_src.is_dir():
-            dest_variant = dest_scripts / variant_dir
+            dest_variant = safe_local_state_path(dest_scripts / variant_dir, root=project_path)
             dest_variant.mkdir(parents=True, exist_ok=True)
             # Merge without overwriting — only add files that don't exist yet
             for src_path in variant_src.rglob("*"):
@@ -6197,7 +6203,7 @@ def _install_shared_infra(
                         manifest.record_existing(rel)
         shared_src = scripts_src / "shared"
         if shared_src.is_dir():
-            dest_shared = dest_scripts / "shared"
+            dest_shared = safe_local_state_path(dest_scripts / "shared", root=project_path)
             dest_shared.mkdir(parents=True, exist_ok=True)
             for src_path in shared_src.rglob("*"):
                 if "__pycache__" in src_path.parts or src_path.suffix == ".pyc":
@@ -6224,7 +6230,7 @@ def _install_shared_infra(
         templates_src = repo_root / "templates"
 
     if templates_src.is_dir():
-        dest_templates = project_path / ".specify" / "templates"
+        dest_templates = safe_local_state_path(project_path / ".specify" / "templates", root=project_path)
         dest_templates.mkdir(parents=True, exist_ok=True)
 
         for src_path in templates_src.rglob("*"):
@@ -6242,10 +6248,10 @@ def _install_shared_infra(
             if rel_path.parts and rel_path.parts[0] == "project-map":
                 continue
             dst = dest_templates / rel_path
-            dst.parent.mkdir(parents=True, exist_ok=True)
             if not should_write(dst):
                 continue
 
+            dst.parent.mkdir(parents=True, exist_ok=True)
             copy_managed_file(src_path, dst)
             rel = dst.relative_to(project_path).as_posix()
             manifest.record_existing(rel)
@@ -6267,17 +6273,17 @@ def _install_shared_infra(
                 if not extra_src.is_dir():
                     continue
 
-                extra_dest = dest_templates / extra_name
+                extra_dest = safe_local_state_path(dest_templates / extra_name, root=project_path)
                 extra_dest.mkdir(parents=True, exist_ok=True)
                 for src_path in extra_src.rglob("*"):
                     if src_path.is_dir():
                         continue
                     rel_path = src_path.relative_to(extra_src)
                     dst = extra_dest / rel_path
-                    dst.parent.mkdir(parents=True, exist_ok=True)
                     if not should_write(dst):
                         continue
 
+                    dst.parent.mkdir(parents=True, exist_ok=True)
                     copy_managed_file(src_path, dst)
                     rel = dst.relative_to(project_path).as_posix()
                     manifest.record_existing(rel)
@@ -6669,9 +6675,11 @@ def save_init_options(project_path: Path, options: dict[str, Any]) -> None:
     later operations (e.g. preset install) can adapt their behaviour
     without scanning the filesystem.
     """
-    dest = project_path / INIT_OPTIONS_FILE
+    from .atomic_io import atomic_write_text, safe_local_state_path
+
+    dest = safe_local_state_path(project_path / INIT_OPTIONS_FILE, root=project_path)
     dest.parent.mkdir(parents=True, exist_ok=True)
-    dest.write_text(json.dumps(options, indent=2, sort_keys=True))
+    atomic_write_text(dest, json.dumps(options, indent=2, sort_keys=True))
 
 
 def load_init_options(project_path: Path) -> dict[str, Any]:
@@ -6818,6 +6826,23 @@ def _print_claude_skill_shadow_warning(project_root: Path) -> bool:
     return True
 
 
+def _read_init_project_state(project_root: Path, relative: str) -> dict[str, Any]:
+    """Read existing setup state without treating damaged state as a fresh install."""
+    from .atomic_io import read_local_state_bytes
+
+    try:
+        raw = read_local_state_bytes(project_root / relative, root=project_root)
+    except FileNotFoundError:
+        return {}
+    try:
+        state = json.loads(raw)
+    except (UnicodeError, ValueError) as exc:
+        raise ValueError(f"{relative} contains invalid JSON; restore it and rerun init.") from exc
+    if not isinstance(state, dict):
+        raise ValueError(f"{relative} must contain a JSON object; restore it and rerun init.")
+    return state
+
+
 @app.command()
 def init(
     project_name: str = typer.Argument(
@@ -6834,7 +6859,7 @@ def init(
         None, "--script", help="Script type to use: sh or ps"
     ),
     constitution_profile: str = typer.Option(
-        "product",
+        None,
         "--constitution-profile",
         help="Built-in constitution profile: product, minimal, library, or regulated",
     ),
@@ -6854,7 +6879,7 @@ def init(
     force: bool = typer.Option(
         False,
         "--force",
-        help="Force merge/overwrite when using --here (skip confirmation)",
+        help="Skip the in-place confirmation; does not override file ownership",
     ),
     skip_tls: bool = typer.Option(
         False,
@@ -6913,7 +6938,11 @@ def init(
     ),
 ):
     """
-    Initialize a new Specify project.
+    Install or update Spec Kit Plus in a project.
+
+    In an existing project, `specify init . --ai codex` refreshes managed
+    assets without prompting, retains the saved script and profiles, and
+    preserves custom skills and the user-owned parts of AGENTS.md.
 
     By default, project files are downloaded from the latest GitHub release.
     Use --offline to scaffold from assets bundled inside the specify-cli
@@ -6984,6 +7013,7 @@ def init(
         )
         raise typer.Exit(1)
 
+    explicit_constitution = constitution_profile is not None
     try:
         constitution_profile = _normalize_constitution_profile(constitution_profile)
     except ValueError:
@@ -7072,12 +7102,24 @@ def init(
         )
         raise typer.Exit(1)
 
+    from .integrations.base import SkillsIntegration as _WorkflowProfileSkills
+
+    upsert = (
+        here
+        and bool(ai_assistant)
+        and isinstance(resolved_integration, _WorkflowProfileSkills)
+        and resolved_integration.reads_shared_project_skills
+    )
+    occupied_directory = False
     if here:
         project_name = Path.cwd().name
         project_path = Path.cwd()
 
         existing_items = list(project_path.iterdir())
-        if existing_items:
+        occupied_directory = bool(existing_items)
+        if occupied_directory and upsert:
+            console.print("[cyan]Refreshing managed assets in this directory; keeping user files.[/cyan]")
+        elif occupied_directory:
             console.print(
                 f"[yellow]Warning:[/yellow] Current directory is not empty ({len(existing_items)} items)"
             )
@@ -7132,10 +7174,81 @@ def init(
             console.print(f"[red]Error:[/red] Unknown agent '{selected_ai}'")
             raise typer.Exit(1)
 
-    from .integrations.base import SkillsIntegration as _WorkflowProfileSkills
-
     skills_layout = _validate_skills_layout(skills_layout)
 
+    saved_options: dict[str, Any] = {}
+    recorded_profiles: list[str] = []
+    previous_manifest = None
+    preserve_team_config = False
+    if upsert:
+        from .atomic_io import safe_local_state_path
+        from .integrations.manifest import IntegrationManifest, ManifestConflictError
+
+        try:
+            saved_options = _read_init_project_state(project_path, INIT_OPTIONS_FILE)
+            state = _read_init_project_state(project_path, INTEGRATION_JSON)
+            existing_config = _read_init_project_state(project_path, ".specify/config.json")
+            saved_constitution = saved_options.get("constitution_profile")
+            if not explicit_constitution and isinstance(saved_constitution, str):
+                constitution_profile = _normalize_constitution_profile(saved_constitution)
+            for relative in (
+                resolved_integration.context_file, ".specify/templates",
+                ".specify/scripts", ".specify/memory", ".specify/project-cognition",
+                ".specify/integrations",
+            ):
+                if relative:
+                    safe_local_state_path(project_path / relative, root=project_path)
+            for key in ("speckit", resolved_integration.key):
+                try:
+                    existing = IntegrationManifest.load(key, project_path)
+                except FileNotFoundError:
+                    continue
+                if key == resolved_integration.key:
+                    previous_manifest = existing
+            if resolved_integration.key == "codex":
+                relative = ".codex/config.toml"
+                try:
+                    codex_config = safe_local_state_path(project_path / relative, root=project_path)
+                except ValueError:
+                    preserve_team_config = True
+                else:
+                    managed = (
+                        previous_manifest is not None
+                        and relative in previous_manifest.files
+                        and relative not in previous_manifest.check_modified()
+                    )
+                    notify = existing_config.get("notify")
+                    preserve_team_config = (codex_config.exists() and not managed) or (
+                        "notify" in existing_config
+                        and not (isinstance(notify, str) and notify.endswith(" sp-teams notify-hook"))
+                    )
+            recorded_profiles = _installed_workflow_profiles(
+                project_path, integration_key=resolved_integration.key, default=None,
+            )
+            if not recorded_profiles and state.get("integration") == resolved_integration.key:
+                profiles = state.get("workflow_profiles")
+                if isinstance(profiles, list):
+                    recorded_profiles = [
+                        item for item in WORKFLOW_PROFILE_ORDER if item in profiles
+                    ]
+            if not recorded_profiles and previous_manifest is not None:
+                names = {
+                    Path(path).parent.name for path in previous_manifest.files
+                    if Path(path).name == "SKILL.md"
+                }
+                advanced = any(name.startswith("spx-") for name in names)
+                companions = {
+                    f"sp-{name}" for name in resolved_integration.ADVANCED_CLASSIC_COMPANION_COMMANDS
+                }
+                if any(name.startswith("sp-") and (not advanced or name not in companions) for name in names):
+                    recorded_profiles.append("classic")
+                if advanced:
+                    recorded_profiles.append("advanced")
+        except (OSError, ValueError) as exc:
+            console.print(Text(f"Cannot safely read the existing project setup: {exc}", style="red"))
+            raise typer.Exit(1) from exc
+
+    explicit_profile = workflow_profile is not None
     workflow_profile_choices = {
         "classic": "Classic - current full Spec Kit workflow skills",
         "advanced": "Advanced - concise SPX skills for advanced models",
@@ -7151,7 +7264,13 @@ def init(
 
     if isinstance(resolved_integration, _WorkflowProfileSkills):
         if workflow_profile is None:
-            if sys.stdin.isatty():
+            if upsert:
+                active = saved_options.get("workflow_profile")
+                workflow_profile = (
+                    active if active in recorded_profiles else
+                    recorded_profiles[-1] if recorded_profiles else "classic"
+                )
+            elif sys.stdin.isatty():
                 workflow_profile = select_with_arrows(
                     workflow_profile_choices,
                     "Choose workflow prompt profile:",
@@ -7167,6 +7286,42 @@ def init(
             raise typer.Exit(1)
         workflow_profile = "classic"
 
+    refresh_profiles = (
+        [profile for profile in recorded_profiles if profile != workflow_profile] + [workflow_profile]
+        if upsert and not explicit_profile else [workflow_profile]
+    )
+    if upsert:
+        from .integrations.skill_layout import SkillInstallConflict
+
+        active_key = state.get("integration")
+        if isinstance(active_key, str) and active_key != resolved_integration.key:
+            active = get_integration(active_key)
+            if isinstance(active, _WorkflowProfileSkills) and active.reads_shared_project_skills:
+                try:
+                    try:
+                        active_manifest = IntegrationManifest.load(active_key, project_path)
+                    except FileNotFoundError:
+                        active_manifest = None
+                    if active_manifest is not None and active.installed_skill_layout(active_manifest) == "shared":
+                        prospective = previous_manifest or IntegrationManifest(
+                            resolved_integration.key, project_path,
+                        )
+                        for profile in refresh_profiles:
+                            resolved_integration.prepare_skill_install(
+                                project_path, prospective,
+                                {"workflow_profile": profile, "skills_layout": skills_layout},
+                            )
+                except SkillInstallConflict as exc:
+                    console.print(Text(
+                        f"Cannot refresh skills while '{active_key}' owns the active shared layout: {exc}\n"
+                        "No files were changed. To intentionally change the active agent, run:\n"
+                        f"  specify integration switch {resolved_integration.key}",
+                        style="red",
+                    ))
+                    raise typer.Exit(1) from exc
+                except (OSError, ValueError, ManifestConflictError) as exc:
+                    console.print(Text(f"Cannot safely inspect shared skills: {exc}", style="red"))
+                    raise typer.Exit(1) from exc
     # Validate --ai-commands-dir usage.
     # Skip validation when --integration-options is provided — the integration
     # will validate its own options in setup().
@@ -7197,7 +7352,7 @@ def init(
     )
 
     should_init_git = False
-    if not no_git:
+    if not no_git and not (upsert and occupied_directory):
         should_init_git = check_tool("git")
         if not should_init_git:
             console.print(
@@ -7209,21 +7364,28 @@ def init(
         if agent_config and agent_config["requires_cli"]:
             install_url = agent_config["install_url"]
             if not check_tool(selected_ai):
-                console.print()
-                console.print(
-                    _open_block(
-                        "Agent Detection Error",
-                        [
-                            f"[cyan]{selected_ai}[/cyan] not found",
-                            f"Install from: [cyan]{install_url}[/cyan]",
-                            f"{agent_config['name']} is required to continue with this project type.",
-                            "",
-                            "Tip: Use [cyan]--ignore-agent-tools[/cyan] to skip this check",
-                        ],
-                        accent="red",
+                if upsert:
+                    console.print(Text(
+                        f"{selected_ai} not found; installing project files anyway. "
+                        f"Install the agent before running workflows: {install_url}",
+                        style="yellow",
+                    ))
+                else:
+                    console.print()
+                    console.print(
+                        _open_block(
+                            "Agent Detection Error",
+                            [
+                                f"[cyan]{selected_ai}[/cyan] not found",
+                                f"Install from: [cyan]{install_url}[/cyan]",
+                                f"{agent_config['name']} is required to continue with this project type.",
+                                "",
+                                "Tip: Use [cyan]--ignore-agent-tools[/cyan] to skip this check",
+                            ],
+                            accent="red",
+                        )
                     )
-                )
-                raise typer.Exit(1)
+                    raise typer.Exit(1)
 
     if script_type:
         if script_type not in SCRIPT_TYPE_CHOICES:
@@ -7232,6 +7394,23 @@ def init(
             )
             raise typer.Exit(1)
         selected_script = script_type
+    elif upsert:
+        saved_script = saved_options.get("script")
+        if not isinstance(saved_script, str) or not saved_script.strip():
+            scripts = state.get("scripts")
+            context_script = (
+                scripts.get("update-context")
+                if state.get("integration") == resolved_integration.key and isinstance(scripts, dict)
+                else None
+            )
+            saved_script = (
+                {".ps1": "ps", ".sh": "sh"}.get(Path(context_script).suffix)
+                if isinstance(context_script, str) else None
+            )
+        selected_script = (
+            _normalize_script_type(saved_script, ".specify/init-options.json")
+            if saved_script else ("ps" if os.name == "nt" else "sh")
+        )
     else:
         default_script = "ps" if os.name == "nt" else "sh"
 
@@ -7247,6 +7426,8 @@ def init(
     console.print(f"[cyan]Selected AI assistant:[/cyan] {selected_ai}")
     console.print(f"[cyan]Selected script type:[/cyan] {selected_script}")
     console.print(f"[cyan]Selected workflow profile:[/cyan] {workflow_profile}")
+    if len(refresh_profiles) > 1:
+        console.print(f"[cyan]Refreshing installed profiles:[/cyan] {', '.join(refresh_profiles)}")
 
     tracker = StepTracker("Initialize Spec Kit Plus Project")
 
@@ -7279,6 +7460,8 @@ def init(
     git_error_message = None
     project_cognition_install_warning = None
     project_cognition_baseline_warning = None
+    deferred_profiles: dict[str, str] = {}
+    launcher_conflicts: list[str] = []
     with Live(
         tracker.render(), console=console, refresh_per_second=8, transient=True
     ) as live:
@@ -7286,6 +7469,7 @@ def init(
         try:
             # Integration-based scaffolding
             from .integrations.manifest import IntegrationManifest
+            from .integrations.skill_layout import SkillInstallConflict
             from .launcher import write_project_specify_launcher_config
 
             # Integration templates resolve launcher placeholders while they are
@@ -7293,7 +7477,7 @@ def init(
             # project cannot accidentally bake the PATH-level `specify` command
             # into generated workflow guidance.
             tracker.start("launcher")
-            write_project_specify_launcher_config(project_path)
+            write_project_specify_launcher_config(project_path, preserve_conflicting_wrapper=upsert)
             tracker.complete("launcher")
 
             tracker.start("project-cognition")
@@ -7320,26 +7504,24 @@ def init(
                 tracker.skip("project-cognition", "download skipped")
 
             tracker.start("integration")
-            manifest = IntegrationManifest(
+            manifest = previous_manifest or IntegrationManifest(
                 resolved_integration.key, project_path, version=get_speckit_version()
             )
             existing_manifest = manifest.manifest_path.exists()
-            if existing_manifest:
+            if existing_manifest and previous_manifest is None:
                 manifest = IntegrationManifest.load(
                     resolved_integration.key,
                     project_path,
                 )
-                manifest.version = get_speckit_version()
+            manifest.version = get_speckit_version()
 
             installed_profiles: list[str] = []
             if isinstance(resolved_integration, _WorkflowProfileSkills):
-                installed_profiles = _installed_workflow_profiles(
+                installed_profiles = list(recorded_profiles) if upsert else _installed_workflow_profiles(
                     project_path,
                     integration_key=resolved_integration.key,
                     default="classic" if existing_manifest else None,
                 )
-                if workflow_profile not in installed_profiles:
-                    installed_profiles.append(workflow_profile)
 
             # Forward all legacy CLI flags to the integration as parsed_options.
             # Integrations receive every option and decide what to use;
@@ -7349,35 +7531,58 @@ def init(
                 integration_parsed_options["commands_dir"] = ai_commands_dir
             if ai_skills:
                 integration_parsed_options["skills"] = True
-            integration_parsed_options["workflow_profile"] = workflow_profile
             integration_parsed_options["skills_layout"] = skills_layout
 
-            resolved_integration.setup(
-                project_path,
-                manifest,
-                parsed_options=integration_parsed_options or None,
-                script_type=selected_script,
-                raw_options=integration_options,
-            )
-            _install_codex_team_assets_if_needed(
-                project_path,
-                manifest,
-                resolved_integration.key,
-            )
-
-            _write_integration_json(
-                project_path,
-                resolved_integration.key,
-                selected_script,
-                workflow_profiles=(
-                    installed_profiles
-                    if isinstance(resolved_integration, _WorkflowProfileSkills)
-                    else None
-                ),
-            )
+            installed_this_run = False
+            for profile in refresh_profiles:
+                integration_parsed_options["workflow_profile"] = profile
+                try:
+                    resolved_integration.setup(
+                        project_path,
+                        manifest,
+                        parsed_options=integration_parsed_options,
+                        script_type=selected_script,
+                        raw_options=integration_options,
+                        **({"reconcile_install": True} if upsert else {}),
+                    )
+                except SkillInstallConflict as exc:
+                    if not upsert:
+                        raise
+                    deferred_profiles[profile] = str(exc)
+                    continue
+                installed_this_run = True
+                if isinstance(resolved_integration, _WorkflowProfileSkills) and profile not in installed_profiles:
+                    installed_profiles.append(profile)
+            if not deferred_profiles:
+                if preserve_team_config:
+                    console.print(Text(
+                        "Kept custom Codex configuration; skipped optional team configuration.",
+                        style="yellow",
+                    ))
+                else:
+                    _install_codex_team_assets_if_needed(
+                        project_path,
+                        manifest,
+                        resolved_integration.key,
+                    )
+                _write_integration_json(
+                    project_path,
+                    resolved_integration.key,
+                    selected_script,
+                    workflow_profiles=(
+                        installed_profiles
+                        if isinstance(resolved_integration, _WorkflowProfileSkills)
+                        else None
+                    ),
+                    include_team=(
+                        not preserve_team_config
+                        or (project_path / ".specify/teams/runtime.json").is_file()
+                    ),
+                )
 
             tracker.complete(
                 "integration",
+                "conflicting profiles preserved" if deferred_profiles else
                 resolved_integration.config.get("name", resolved_integration.key),
             )
 
@@ -7389,14 +7594,18 @@ def init(
                 tracker=tracker,
                 overwrite_existing=True,
                 preserve_modified_tracked=True,
+                preserve_conflicting_launcher=upsert,
+                launcher_conflicts=launcher_conflicts,
             )
             _bootstrap_integration_context_file(
                 project_path,
                 resolved_integration,
                 manifest,
             )
-            resolved_integration.post_init_bootstrap(project_path, manifest)
-            manifest.save()
+            if not deferred_profiles:
+                resolved_integration.post_init_bootstrap(project_path, manifest)
+            if installed_this_run or not deferred_profiles:
+                manifest.save()
             tracker.complete("shared-infra", f"scripts ({selected_script}) + templates")
 
             ensure_executable_scripts(project_path, tracker=tracker)
@@ -7419,6 +7628,8 @@ def init(
                     else:
                         tracker.error("git", "init failed")
                         git_error_message = error_msg
+                elif upsert and occupied_directory:
+                    tracker.skip("git", "existing directory; Git left unchanged")
                 else:
                     tracker.skip("git", "git not available")
             else:
@@ -7429,11 +7640,12 @@ def init(
             # Must be saved BEFORE preset install so _get_skills_dir() works.
             previous_init_opts = load_init_options(project_path)
             init_opts = {
+                **saved_options,
                 "ai": selected_ai,
                 "integration": resolved_integration.key,
-                "branch_numbering": branch_numbering or "date",
+                "branch_numbering": branch_numbering or saved_options.get("branch_numbering") or "date",
                 "here": here,
-                "preset": preset,
+                "preset": preset if preset is not None else saved_options.get("preset"),
                 "script": selected_script,
                 "speckit_version": get_speckit_version(),
                 "constitution_profile": constitution_profile,
@@ -7463,10 +7675,11 @@ def init(
                     profiles_by_integration = dict(profiles_by_integration)
                 profiles_by_integration[resolved_integration.key] = installed_profiles
                 init_opts["workflow_profiles_by_integration"] = profiles_by_integration
-            save_init_options(project_path, init_opts)
+            if not deferred_profiles:
+                save_init_options(project_path, init_opts)
 
             # Install preset if specified
-            if preset:
+            if preset and not deferred_profiles:
                 try:
                     from .presets import PresetManager, PresetCatalog, PresetError
 
@@ -7503,7 +7716,11 @@ def init(
                         f"[yellow]Warning:[/yellow] Failed to install preset: {preset_err}"
                     )
 
-            tracker.complete("final", "project ready")
+            tracker.complete(
+                "final",
+                "partial" if deferred_profiles or launcher_conflicts or (upsert and project_cognition_install_warning)
+                else "project ready",
+            )
         except (typer.Exit, SystemExit):
             raise
         except Exception as e:
@@ -7513,7 +7730,7 @@ def init(
             )
             tracker.error("final", str(e))
             failure_lines = [f"Initialization failed: {e}", f"Step: {phase}"]
-            if not here and project_path.is_dir():
+            if project_path.is_dir():
                 # A project directory can gain files from another writer during
                 # setup. Do not recursively delete it after an install conflict.
                 failure_lines.append("Partial files were kept. Fix the error, then rerun init . from the project directory.")
@@ -7539,16 +7756,20 @@ def init(
             pass
 
     console.print(tracker.render())
-    console.print("\n[bold green]Spec Kit Plus project ready.[/bold green]")
-
-    # Pre-fetch specify-runtime in the background so `specify lint` works
-    # immediately without a download pause on first use.  Non-fatal.
-    try:
-        from specify_cli.specify_runtime import ensure_binary as _ensure_runtime
-
-        _ensure_runtime()
-    except Exception:
-        pass  # runtime download is best-effort during init
+    partial = bool(deferred_profiles or launcher_conflicts or (upsert and project_cognition_install_warning))
+    if partial:
+        console.print("\n[yellow]PARTIAL[/yellow] Updated what could be installed safely.")
+    else:
+        console.print("\n[bold green]Spec Kit Plus project ready.[/bold green]")
+    if deferred_profiles:
+        for profile, conflict in deferred_profiles.items():
+            console.print(Text(f"Kept {profile} unchanged: {conflict}"))
+        console.print(Text(
+            "Existing integration settings were kept. Review the conflicting path and its "
+            "owner, back up any customizations, then rerun the same init command."
+        ))
+    for conflict in launcher_conflicts:
+        console.print(Text(f"Launcher was not refreshed: {conflict}. Fix it and rerun the same init command."))
 
     if project_cognition_install_warning:
         console.print()
@@ -7576,6 +7797,8 @@ def init(
                 accent="yellow",
             )
         )
+    if partial:
+        raise typer.Exit(10)
 
     # Show git error details if initialization failed
     if git_error_message:
@@ -10061,7 +10284,8 @@ app.add_typer(debug_app, name="sp-debug")
 
 
 INTEGRATION_JSON = ".specify/integration.json"
-WORKFLOW_PROFILE_CHOICES = frozenset({"classic", "advanced"})
+WORKFLOW_PROFILE_ORDER = ("classic", "advanced")
+WORKFLOW_PROFILE_CHOICES = frozenset(WORKFLOW_PROFILE_ORDER)
 
 
 def _installed_workflow_profiles(
@@ -10079,17 +10303,17 @@ def _installed_workflow_profiles(
         raw_profiles = profiles_by_integration.get(integration_key)
 
     legacy_owner = opts.get("integration") or opts.get("ai")
-    may_read_legacy = integration_key is None or legacy_owner in {None, integration_key}
+    may_read_legacy = integration_key is None or legacy_owner is None or legacy_owner == integration_key
     if raw_profiles is None and may_read_legacy:
         raw_profiles = opts.get("installed_workflow_profiles")
     if isinstance(raw_profiles, list):
         for profile in raw_profiles:
-            if profile in WORKFLOW_PROFILE_CHOICES and profile not in profiles:
+            if isinstance(profile, str) and profile in WORKFLOW_PROFILE_CHOICES and profile not in profiles:
                 profiles.append(profile)
 
     if may_read_legacy:
         current = opts.get("workflow_profile")
-        if current in WORKFLOW_PROFILE_CHOICES and current not in profiles:
+        if isinstance(current, str) and current in WORKFLOW_PROFILE_CHOICES and current not in profiles:
             profiles.append(current)
     if not profiles and default in WORKFLOW_PROFILE_CHOICES:
         profiles.append(default)
@@ -10144,10 +10368,14 @@ def _write_integration_json(
     integration_key: str,
     script_type: str,
     workflow_profiles: list[str] | None = None,
+    *,
+    include_team: bool = True,
 ) -> None:
     """Write ``.specify/integration.json`` for *integration_key*."""
+    from .atomic_io import atomic_write_text, safe_local_state_path
+
     script_ext = "sh" if script_type == "sh" else "ps1"
-    dest = project_root / INTEGRATION_JSON
+    dest = safe_local_state_path(project_root / INTEGRATION_JSON, root=project_root)
     dest.parent.mkdir(parents=True, exist_ok=True)
     payload: dict[str, Any] = {
         "integration": integration_key,
@@ -10163,12 +10391,12 @@ def _write_integration_json(
     ]
     if workflow_profiles is not None:
         payload["workflow_profiles"] = valid_profiles
-    if integration_key == "codex":
+    if integration_key == "codex" and include_team:
         payload["team"] = {
             "surface": "sp-teams",
             "runtime_config": ".specify/teams/runtime.json",
         }
-    dest.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    atomic_write_text(dest, json.dumps(payload, indent=2) + "\n")
 
 
 def _remove_integration_json(project_root: Path) -> None:
@@ -10754,6 +10982,55 @@ def integration_uninstall(
             console.print(f"    {rel}")
 
 
+def _require_installed_skill_assets(integration: Any, manifest: Any, *, dormant: bool) -> None:
+    """Check the whole recorded skill inventory, including support files and other profiles."""
+    from .atomic_io import safe_local_state_path
+
+    root = manifest.project_root
+    layout = integration.installed_skill_layout(manifest)
+    skills_dir = (
+        root / integration.SHARED_SKILLS_DIR if layout == "shared"
+        else integration.native_skills_dest(root)
+    )
+    prefix = skills_dir.relative_to(root).as_posix() + "/"
+    recorded = sorted(path for path in manifest.files if path.startswith(prefix))
+    missing: list[str] = []
+    for path in recorded:
+        asset = safe_local_state_path(root / path, root=skills_dir)
+        try:
+            metadata = asset.lstat()
+        except FileNotFoundError:
+            missing.append(path)
+            continue
+        if not stat.S_ISREG(metadata.st_mode):
+            raise ValueError(f"Recorded skill asset is not a regular file: {path}")
+    if recorded and not missing:
+        return
+
+    detail = (
+        f"{len(missing)} of {len(recorded)} recorded skill files are missing.\n"
+        f"First missing: {missing[0]}"
+        if recorded else "the manifest records no skill files."
+    )
+    if not dormant:
+        repair = (
+            f"Regenerate current skills:\n  specify init . --ai {manifest.key}\n"
+            "Restore any remaining legacy assets from backup."
+        )
+    else:
+        repair_steps = ["Restore the missing files from backup."] if recorded else []
+        if len(missing) == len(recorded):
+            manifest_path = manifest.manifest_path.relative_to(root).as_posix()
+            repair_steps.append(
+                "If the old installation is gone and owns no other live assets, archive\n"
+                f"  {manifest_path}\n"
+                "outside .specify/integrations."
+            )
+        repair_steps.append(f"Then retry:\n  specify integration switch {manifest.key}")
+        repair = "\n".join(repair_steps)
+    raise ValueError(f"Integration '{manifest.key}' is incomplete: {detail}\n{repair}")
+
+
 @integration_app.command("switch")
 def integration_switch(
     target: str = typer.Argument(help="Integration key to switch to"),
@@ -10793,6 +11070,20 @@ def integration_switch(
     installed_key = current.get("integration")
 
     if installed_key == target:
+        if isinstance(target_integration, SkillsIntegration):
+            try:
+                active_manifest = IntegrationManifest.load(target, project_root)
+                _require_installed_skill_assets(target_integration, active_manifest, dormant=False)
+            except FileNotFoundError as exc:
+                console.print(Text(
+                    f"The active '{target}' integration has no manifest. "
+                    f"Inspect its existing files before rerunning specify init . --ai {target}.",
+                    style="red",
+                ))
+                raise typer.Exit(1) from exc
+            except (OSError, ValueError) as exc:
+                console.print(Text(str(exc), style="red"))
+                raise typer.Exit(1) from exc
         console.print(
             f"[yellow]Integration '{target}' is already installed. Nothing to switch.[/yellow]"
         )
@@ -10832,8 +11123,7 @@ def integration_switch(
             except FileNotFoundError:
                 pass
             else:
-                if target_integration.installed_skill_layout(manifest) is None:
-                    raise ValueError(f"The existing '{target}' manifest does not record installed skills.")
+                _require_installed_skill_assets(target_integration, manifest, dormant=True)
                 if integration_options:
                     raise ValueError(f"Reactivate '{target}' without --integration-options to retain its existing installation.")
                 reactivating = True
@@ -10846,6 +11136,8 @@ def integration_switch(
             )
     except (OSError, ValueError, ManifestConflictError) as exc:
         console.print(Text(f"Cannot switch skill layouts: {exc}", style="red"))
+        if installed_key:
+            console.print("The current integration was left unchanged.")
         raise typer.Exit(1) from exc
 
     # Phase 1: Uninstall current integration (if any)
@@ -10952,6 +11244,8 @@ def integration_switch(
             )
             target_integration.post_init_bootstrap(project_root, manifest)
             manifest.save()
+        else:
+            _require_installed_skill_assets(target_integration, manifest, dormant=True)
         _write_integration_json(
             project_root, target_integration.key, selected_script,
             workflow_profiles=target_profiles,

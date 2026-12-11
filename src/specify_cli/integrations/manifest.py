@@ -114,11 +114,11 @@ def copy_managed_file(source: Path, destination: Path) -> None:
     needs no write, even if an editor has mapped it. For changed files preserve
     copy2 metadata through a same-directory staging file before replacement.
     """
+    target = safe_local_state_path(destination)
     if os.name != "nt":
-        shutil.copy2(source, destination)
+        shutil.copy2(source, target)
         return
 
-    target = safe_local_state_path(destination)
     before = _regular_state_stat(target, missing_ok=True)
     if before is not None and source.stat().st_size == before.st_size:
         with source.open("rb") as bundled:
