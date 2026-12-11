@@ -51,6 +51,12 @@ func executionAnnounce(args []string, stdout io.Writer) int {
 	if _, err := workLeaseUntil(parsed); err != nil {
 		return writeEnvelope(stdout, executionControlUsageEnvelope(err.Error()))
 	}
+	workflow := runcontrol.ExecutionWorkflow(strings.ToLower(strings.TrimSpace(parsed.option("--workflow", ""))))
+	if workflow == runcontrol.ExecutionWorkflowQuick {
+		// Old Quick templates claimed this derived view for the full Work
+		// lifetime. Existing Work intents/evidence stay untouched.
+		plannedScope = quickCallerWriteScope(plannedScope)
+	}
 	ctx := context.Background()
 	projectRoot := parsed.option("--project-root", ".")
 	repository, err := runcontrol.ResolveRepository(ctx, projectRoot)
@@ -100,7 +106,7 @@ func executionAnnounce(args []string, stdout io.Writer) int {
 		WorkID:              parsed.option("--work-id", ""),
 		ParentWorkID:        parsed.option("--parent-work-id", ""),
 		TaskRef:             parsed.option("--task-ref", ""),
-		Workflow:            runcontrol.ExecutionWorkflow(strings.ToLower(strings.TrimSpace(parsed.option("--workflow", "")))),
+		Workflow:            workflow,
 		SubjectID:           parsed.option("--subject-id", ""),
 		ItemID:              parsed.option("--item-id", ""),
 		SourceRef:           parsed.option("--source-ref", ""),
@@ -127,7 +133,7 @@ func executionAnnounce(args []string, stdout io.Writer) int {
 	if registration.Activity.Workflow == runcontrol.ExecutionWorkflowQuick && registration.Activity.ItemID != "" && parsed.packet == nil {
 		env.Data["quick_binding_scope"] = "item"
 		env.Data["quick_joined_work_usage"] = fmt.Sprintf("specify-runtime execution announce --workflow quick --subject-id %s --summary <summary> --agent-id <agent> --adapter-id <adapter> --planned-write-scope-json <whole-task-scope> --format json", registration.Activity.SubjectID)
-		env.Data["quick_joined_work_guidance"] = "This Work is item-scoped. When announcing the leader's Quick Work before guard, omit --item-id and include the full task write scope, its workspace, and .planning/quick/index.json. If a guarded single-item task already has a recorded item closeout, use its quick status recovery command."
+		env.Data["quick_joined_work_guidance"] = "This Work is item-scoped. When announcing the leader's Quick Work before guard, omit --item-id and include the full task write scope and its workspace. The runtime owns .planning/quick/index.json; do not claim it. If a guarded single-item task already has a recorded item closeout, use its quick status recovery command."
 	}
 	env.ShowArgv = executionShowArgv(registration.Activity.ActivityID, projectRoot)
 	env.NextArgv = []string{"specify-runtime", "execution", "overview", "--current-work-id", registration.Work.WorkID, "--project-root", projectRoot, "--format", "json"}
@@ -405,6 +411,22 @@ func executionGuard(args []string, stdout io.Writer) int {
 	if err := verifyExecutionPacketFile(registration); err != nil {
 		return writeEnvelope(stdout, executionControlErrorEnvelope("verify execution packet before guard", err))
 	}
+	if registration.Activity.Workflow == runcontrol.ExecutionWorkflowQuick {
+		writeScope = quickCallerWriteScope(writeScope)
+		for _, amendment := range amendments {
+			if isQuickIndexPath(amendment.Path) {
+				return writeEnvelope(stdout, executionControlUsageEnvelope(quickDerivedIndexRef+" is maintained by specify-runtime quick, not a Work scope amendment"))
+			}
+		}
+		index, release, indexErr := lockQuickIndex(registration.Work.WorkspaceRoot)
+		if indexErr == nil {
+			_, indexErr = index.verifyExecution(ctx, registration.Activity.BaselineJSON)
+			release()
+		}
+		if indexErr != nil {
+			return writeEnvelope(stdout, quickIndexBlock(registration.Work.WorkspaceRoot, indexErr))
+		}
+	}
 	if len(amendments) > 0 {
 		changedPaths, deltaErr := runcontrol.InspectWorkspaceDelta(ctx, registration.Work.WorkspaceRoot, registration.Activity.BaselineJSON)
 		if deltaErr != nil {
@@ -540,6 +562,21 @@ func executionComplete(args []string, stdout io.Writer) int {
 		env.ShowArgv = executionShowArgv(activityID, projectRoot)
 		return writeEnvelope(stdout, env)
 	}
+	var quickIndexPin *runcontrol.ExecutionFileDigestExpectation
+	if registration.Activity.Workflow == runcontrol.ExecutionWorkflowQuick {
+		index, release, indexErr := lockQuickIndex(executionRoot)
+		if indexErr != nil {
+			_ = store.Close()
+			return writeEnvelope(stdout, quickIndexBlock(executionRoot, indexErr))
+		}
+		defer release()
+		current, indexErr := index.verifyExecution(ctx, registration.Activity.BaselineJSON)
+		if indexErr != nil {
+			_ = store.Close()
+			return writeEnvelope(stdout, quickIndexBlock(executionRoot, indexErr))
+		}
+		quickIndexPin = &runcontrol.ExecutionFileDigestExpectation{Path: quickDerivedIndexRef, SHA256: current.digest}
+	}
 	changedPaths, err := runcontrol.InspectWorkspaceDelta(ctx, registration.Work.WorkspaceRoot, registration.Activity.BaselineJSON)
 	if err != nil {
 		_ = store.Close()
@@ -548,6 +585,12 @@ func executionComplete(args []string, stdout io.Writer) int {
 	if env, blocked := executionWorkflowControlPlaneCompletionBlock(executionRoot, registration, changedPaths); blocked {
 		_ = store.Close()
 		return writeEnvelope(stdout, env)
+	}
+	if quickIndexPin != nil {
+		// Keep the canonical index in the completion proof as a verified
+		// control-plane file, not an exclusive task write. No other path is
+		// exempt from the normal Git delta and scope audit.
+		changedPaths = quickCallerWriteScope(changedPaths)
 	}
 	if err := runcontrol.AuditExecutionScope(registration, changedPaths); err != nil {
 		_ = store.Close()
@@ -594,6 +637,9 @@ func executionComplete(args []string, stdout io.Writer) int {
 		_ = store.Close()
 		return writeEnvelope(stdout, executionControlErrorEnvelope("pin workflow control-plane completion state", err))
 	}
+	if quickIndexPin != nil {
+		controlPlaneFiles = append(controlPlaneFiles, *quickIndexPin)
+	}
 	completed, operationErr := store.CompleteExecution(ctx, runcontrol.CompleteExecutionParams{
 		ActivityID:           activityID,
 		ExpectedWorkRevision: revision,
@@ -617,6 +663,9 @@ func executionComplete(args []string, stdout io.Writer) int {
 	}
 	env := NewEnvelope("ok", "execution completed with actual-change audit")
 	env.Data["execution_completion"] = executionCompletionDTO(completed)
+	if quickIndexPin != nil {
+		env.Data["verified_quick_index"] = quickIndexPin
+	}
 	env.ShowArgv = executionShowArgv(activityID, projectRoot)
 	return writeEnvelope(stdout, env)
 }

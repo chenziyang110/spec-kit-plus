@@ -1,11 +1,16 @@
 import json
 import os
+import subprocess
 from pathlib import Path
+from types import SimpleNamespace
 
+import pytest
 from typer.testing import CliRunner
 
+import specify_cli
 from specify_cli import app
 from specify_cli.learnings import read_learning_entries
+from specify_cli import specify_runtime
 from tests.conftest import strip_ansi
 
 
@@ -59,6 +64,97 @@ def test_quick_list_defaults_to_unfinished_items(tmp_path: Path):
     assert "260417-001" in result.stdout
     assert "Fix quick index sync" in result.stdout
     assert "260417-002" not in result.stdout
+
+
+@pytest.mark.parametrize("blocked", [False, True])
+def test_quick_list_uses_only_pinned_runtime_and_relays_blocker(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, blocked: bool
+) -> None:
+    project, _ = _setup_project(tmp_path)
+    pin = specify_runtime.project_runtime_entrypoint_path(project)
+    pin.parent.mkdir()
+    pin.write_bytes(b"fixture runtime")
+    pin.chmod(0o755)
+    assert specify_runtime.write_project_launcher_config(project, pin) is not None
+    monkeypatch.setenv("SPECIFY_RUNTIME_BIN", str(project / "must-not-run"))
+    monkeypatch.setattr(
+        specify_cli, "_quick_helper_script", lambda: pytest.fail("legacy fallback")
+    )
+
+    def fake_run(argv: list[str], **kwargs: object) -> SimpleNamespace:
+        assert argv == [
+            str(pin), "quick", "list", "--all", "--project-root", str(project),
+            "--format", "json",
+        ]
+        assert kwargs["cwd"] == project
+        return SimpleNamespace(
+            returncode=10 if blocked else 0,
+            stderr="",
+            stdout=json.dumps({
+                "status": "blocked" if blocked else "ok",
+                "summary": "Quick runtime response",
+                "data": {"tasks": [{"id": "260417-001", "title": "From pinned runtime"}]},
+                "items": [],
+                "blockers": [{"code": "quick_index_unverified"}] if blocked else [],
+                "show_argv": [],
+                "next_argv": [
+                    "specify-runtime", "quick", "rebuild-index",
+                    "--expected-index-sha256", "missing",
+                ] if blocked else [],
+            }),
+        )
+
+    monkeypatch.setattr(specify_runtime.subprocess, "run", fake_run)
+    result = _invoke_in_project(project, ["quick", "list", "--all"])
+
+    if blocked:
+        assert result.exit_code == 1, result.stdout
+        assert "quick_index_unverified" in result.stdout
+        assert specify_runtime.project_runtime_launcher_arg() in result.stdout
+        assert "--expected-index-sha256" in result.stdout
+    else:
+        assert result.exit_code == 0, result.stdout
+        assert "From pinned runtime" in result.stdout
+
+
+def test_quick_does_not_fall_back_for_broken_pin(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project, quick_root = _setup_project(tmp_path)
+    (project / ".specify" / "config.json").write_text(
+        '{"runtime_launcher":{"argv":["missing"]}}', encoding="utf-8"
+    )
+    monkeypatch.setattr(
+        specify_cli, "_quick_helper_script", lambda: pytest.fail("legacy fallback")
+    )
+    monkeypatch.setattr(
+        specify_runtime, "_env_argv", lambda: pytest.fail("environment fallback")
+    )
+
+    result = _invoke_in_project(project, ["quick", "list"])
+
+    assert result.exit_code == 1
+    assert "Project-pinned specify-runtime binding" in result.stdout
+    assert not (quick_root / "index.json").exists()
+
+
+def test_legacy_quick_script_will_not_overwrite_runtime_managed_index(tmp_path: Path) -> None:
+    project, quick_root = _setup_project(tmp_path)
+    receipt = project / ".specify" / "runtime" / "receipts" / "quick-index.json"
+    receipt.parent.mkdir(parents=True)
+    receipt.write_text("{}", encoding="utf-8")
+    index = quick_root / "index.json"
+    index.write_bytes(b"unchanged")
+
+    interpreter, script = specify_cli._quick_helper_script()
+    result = subprocess.run(
+        [*interpreter, str(script), str(project), "list"],
+        check=False, capture_output=True, text=True, encoding="utf-8",
+    )
+
+    assert result.returncode == 1, result.stderr
+    assert "Quick state is runtime-managed" in result.stderr
+    assert index.read_bytes() == b"unchanged"
 
 
 def test_quick_status_reads_status_md_as_source_of_truth(tmp_path: Path):

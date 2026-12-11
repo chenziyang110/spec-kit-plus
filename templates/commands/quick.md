@@ -26,7 +26,9 @@ routes announce scope, checkpoint selection, refresh the overview, and require
 and call `specify-runtime execution complete` only after fresh passing validation
 and terminal workflow state.
 
-For a manual leader Work, announce `execution announce --workflow quick --subject-id <quick-id>` with the complete confirmed write scope, the Quick workspace, and `.planning/quick/index.json`. Omit `--item-id`, even for a single Q1. An existing item-scoped closeout with `terminal_scope_requires_joined_binding` follows the recovery command in `quick status` and `references/validation-and-closeout.md`.
+For a manual leader Work, announce `execution announce --workflow quick --subject-id <quick-id>` with the complete confirmed write scope and the task's own Quick workspace. Do not claim or edit `.planning/quick/index.json`; the runtime updates it separately. Omit `--item-id`, even for a single Q1. An existing item-scoped closeout with `terminal_scope_requires_joined_binding` follows the recovery command in `quick status` and `references/validation-and-closeout.md`.
+
+Before announcing full Quick Work, require `{{specify-subcmd:specify-runtime api ensure --capabilities quick.rebuild-index --format json}}`. For `quick_index_unverified`, see `references/workspace-state.md` rather than abandoning old Work.
 
 ## Senior Consequence Analysis Summary
 

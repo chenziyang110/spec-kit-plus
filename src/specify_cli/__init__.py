@@ -134,6 +134,8 @@ from specify_cli.design import (
 )
 from specify_cli.specify_runtime import (
     SpecifyRuntimeError,
+    SpecifyRuntimeUnboundError,
+    project_runtime_launcher_arg,
     run_specify_runtime,
 )
 from specify_cli.execution import (
@@ -2130,6 +2132,63 @@ def _run_quick_helper(
     status: str = "",
     include_all: bool = False,
 ) -> dict[str, Any]:
+    project_root = Path.cwd()
+    args = ["quick", mode]
+    if quick_id:
+        args.append(quick_id)
+    if status:
+        args.extend(("--status", status))
+    if include_all:
+        args.append("--all")
+    args.extend(("--project-root", str(project_root), "--format", "json"))
+
+    try:
+        payload = run_specify_runtime(args, cwd=project_root, project_runtime_only=True)
+    except SpecifyRuntimeUnboundError:
+        # Legacy, unbound projects still use the bundled compatibility helper.
+        return _run_legacy_quick_helper(project_root, mode, quick_id, status, include_all)
+    except (SpecifyRuntimeError, OSError) as exc:
+        console.print(Text.assemble(("Error: ", "red"), str(exc)))
+        raise typer.Exit(1) from exc
+
+    if payload.get("status") != "ok":
+        from specify_cli.launcher import render_command
+
+        console.print(
+            str(payload.get("summary") or "Quick runtime command failed"),
+            markup=False,
+        )
+        blockers = payload.get("blockers")
+        if isinstance(blockers, list):
+            for blocker in blockers:
+                detail = (
+                    json.dumps(blocker, ensure_ascii=False)
+                    if isinstance(blocker, dict)
+                    else str(blocker)
+                )
+                console.print(detail, markup=False)
+        for key, label in (("show_argv", "Inspect"), ("next_argv", "Recovery")):
+            argv = payload.get(key)
+            if isinstance(argv, list) and argv and all(isinstance(arg, str) for arg in argv):
+                if argv[0] == "specify-runtime":
+                    argv = [project_runtime_launcher_arg(), *argv[1:]]
+                console.print(f"{label}: {render_command(tuple(argv))}", markup=False)
+        raise typer.Exit(1)
+
+    data = payload.get("data")
+    if not isinstance(data, dict):
+        console.print("[red]Error:[/red] Quick runtime returned an invalid data payload")
+        raise typer.Exit(1)
+    return data
+
+
+def _run_legacy_quick_helper(
+    project_root: Path,
+    mode: str,
+    quick_id: str,
+    status: str,
+    include_all: bool,
+) -> dict[str, Any]:
     interpreter, script_path = _quick_helper_script()
     if not script_path.exists():
         console.print(f"[red]Error:[/red] Quick helper script not found: {script_path}")
@@ -2138,7 +2197,7 @@ def _run_quick_helper(
     cmd = [
         *interpreter,
         str(script_path),
-        str(Path.cwd()),
+        str(project_root),
         mode,
         quick_id,
         status,

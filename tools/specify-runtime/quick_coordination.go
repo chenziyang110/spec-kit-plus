@@ -23,15 +23,8 @@ type quickCoordinationBoardEntry struct {
 }
 
 func (service quickService) runPreflight(quickID string, args []string) (Envelope, error) {
-	root, err := service.root()
+	tasks, err := service.refreshIndex()
 	if err != nil {
-		return Envelope{}, err
-	}
-	tasks, err := service.scan(root)
-	if err != nil {
-		return Envelope{}, err
-	}
-	if _, err := service.writeIndex(root, tasks); err != nil {
 		return Envelope{}, err
 	}
 

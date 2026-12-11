@@ -190,6 +190,7 @@ func runQuick(args []string, stdout io.Writer) int {
 			"resume",
 			"close",
 			"archive",
+			"rebuild-index",
 			"cognition-closeout",
 			"cognition-join",
 			"checkpoint-stage",
@@ -202,6 +203,7 @@ func runQuick(args []string, stdout io.Writer) int {
 			"packet-compile",
 		}
 		env.Data["close_usage"] = "specify-runtime quick close <id> resolved|blocked"
+		env.Data["rebuild_index_usage"] = "specify-runtime quick rebuild-index [--expected-index-sha256 <observed digest or missing>] --format json"
 		env.Data["preflight_usage"] = "specify-runtime quick preflight [<id>] [--current-work-id <work-id>] --format json"
 		env.Data["item_start_usage"] = "specify-runtime quick item-start <id> --item Qn [--current-work-id <work-id> --current-work-fence <fence>] --format json"
 		env.Data["item_start_requires"] = "active matching Work identity plus an all-or-none confirmed claim over the complete Q write_scope before in_progress"
@@ -213,7 +215,7 @@ func runQuick(args []string, stdout io.Writer) int {
 		addQuickHelpOutputContracts(env.Data)
 		return writeEnvelope(stdout, env)
 	}
-	mode := positionalArg(args, 0, "list")
+	mode := strings.ToLower(positionalArg(args, 0, "list"))
 	quickID := positionalArg(args, 1, "")
 	if mode == "resume" {
 		mode = "status"
@@ -223,7 +225,7 @@ func runQuick(args []string, stdout io.Writer) int {
 	case "preflight":
 		env, err := service.runPreflight(quickID, args)
 		if err != nil {
-			return writeEnvelope(stdout, scriptDomainError("quick", err))
+			return writeEnvelope(stdout, quickStateError(projectRoot, err))
 		}
 		return writeEnvelope(stdout, env)
 	case "checkpoint-stage", "checkpoint-confirm", "checkpoint-show":
@@ -256,9 +258,13 @@ func runQuick(args []string, stdout io.Writer) int {
 	if strings.EqualFold(mode, "close") && strings.TrimSpace(targetStatus) == "" {
 		return writeEnvelope(stdout, scriptDomainError("quick", fmt.Errorf("close requires status resolved or blocked; example: specify-runtime quick close %s resolved", firstNonEmpty(quickID, "<id>"))))
 	}
-	env, err := service.run(mode, quickID, targetStatus, includeAll)
+	expectedIndex := optionValue(args, "--expected-index-sha256", "")
+	if expectedIndex != "" && mode != "rebuild-index" {
+		return writeEnvelope(stdout, executionControlUsageEnvelope("--expected-index-sha256 is only supported by quick rebuild-index"))
+	}
+	env, err := service.run(mode, quickID, targetStatus, includeAll, expectedIndex)
 	if err != nil {
-		return writeEnvelope(stdout, scriptDomainError("quick", err))
+		return writeEnvelope(stdout, quickStateError(projectRoot, err))
 	}
 	return writeEnvelope(stdout, env)
 }
@@ -442,6 +448,7 @@ func scriptOptionTakesValue(name string) bool {
 		"--digest",
 		"--review-digest",
 		"--expected-state-sha256",
+		"--expected-index-sha256",
 		"--current-work-id",
 		"--current-work-fence",
 		"--feature-dir",
@@ -3432,22 +3439,26 @@ type quickService struct {
 	projectRoot string
 }
 
-func (service quickService) run(mode, quickID, targetStatus string, includeAll bool) (Envelope, error) {
-	root, err := service.root()
+func (service quickService) run(mode, quickID, targetStatus string, includeAll bool, expectedIndex string) (Envelope, error) {
+	index, release, err := lockQuickIndex(service.projectRoot)
 	if err != nil {
 		return Envelope{}, err
 	}
+	defer release()
+	root := filepath.Dir(index.file)
 	tasks, err := service.scan(root)
 	if err != nil {
 		return Envelope{}, err
 	}
-	if _, err := service.writeIndex(root, tasks); err != nil {
+	current, err := index.loadVerified(tasks, expectedIndex)
+	if err != nil {
 		return Envelope{}, err
 	}
+	mode = strings.ToLower(strings.TrimSpace(mode))
 	var data map[string]any
-	switch strings.ToLower(strings.TrimSpace(mode)) {
+	switch mode {
 	case "rebuild-index":
-		data, err = service.writeIndex(root, tasks)
+		// Publish the STATUS.md projection once, below, inside this lock.
 	case "list":
 		selected := []map[string]any{}
 		for _, task := range tasks {
@@ -3480,9 +3491,6 @@ func (service quickService) run(mode, quickID, targetStatus string, includeAll b
 			tasks, err = service.scan(root)
 		}
 		if err == nil {
-			_, err = service.writeIndex(root, tasks)
-		}
-		if err == nil {
 			task, err = matchQuickTask(tasks, quickID)
 			data = map[string]any{
 				"task":               task,
@@ -3500,9 +3508,6 @@ func (service quickService) run(mode, quickID, targetStatus string, includeAll b
 			tasks, err = service.scan(root)
 		}
 		if err == nil {
-			_, err = service.writeIndex(root, tasks)
-		}
-		if err == nil {
 			task, err = matchQuickTask(tasks, stringValue(archived["workspace"]))
 			data = map[string]any{"task": task}
 		}
@@ -3511,6 +3516,13 @@ func (service quickService) run(mode, quickID, targetStatus string, includeAll b
 	}
 	if err != nil {
 		return Envelope{}, err
+	}
+	projection, err := index.publish(current, tasks, expectedIndex == "")
+	if err != nil {
+		return Envelope{}, err
+	}
+	if mode == "rebuild-index" {
+		data = projection
 	}
 	env := NewEnvelope("ok", "quick state command completed")
 	env.Data = data
@@ -3548,15 +3560,22 @@ func (service quickService) scan(root string) ([]map[string]any, error) {
 	if err := add(root, false); err != nil {
 		return nil, err
 	}
-	if err := add(filepath.Join(root, "archive"), true); err != nil {
+	archive, err := secureProjectPath(service.projectRoot, ".planning/quick/archive")
+	if err != nil {
+		return nil, err
+	}
+	if err := add(archive, true); err != nil {
 		return nil, err
 	}
 	return tasks, nil
 }
 
 func (service quickService) readTask(workspace string, archived bool) (map[string]any, error) {
-	statusPath := filepath.Join(workspace, "STATUS.md")
-	raw, err := os.ReadFile(statusPath)
+	parent := ".planning/quick"
+	if archived {
+		parent += "/archive"
+	}
+	raw, err := secureProjectReadFile(service.projectRoot, parent+"/"+filepath.Base(workspace)+"/STATUS.md")
 	if os.IsNotExist(err) {
 		return nil, nil
 	}
@@ -3568,11 +3587,6 @@ func (service quickService) readTask(workspace string, archived bool) (map[strin
 	status := strings.ToLower(firstNonEmpty(frontmatter["status"], "gathering"))
 	title := firstNonEmpty(frontmatter["title"], frontmatter["trigger"], slug)
 	return map[string]any{"id": id, "slug": slug, "workspace": filepath.Base(workspace), "workspace_path": workspace, "status": status, "title": title, "current_focus": extractQuickCurrentFocus(body), "next_action": extractQuickNextAction(body), "updated": frontmatter["updated"], "closed_at": frontmatter["closed_at"], "archived_at": frontmatter["archived_at"], "archived": archived}, nil
-}
-
-func (service quickService) writeIndex(root string, tasks []map[string]any) (map[string]any, error) {
-	payload := map[string]any{"version": float64(1), "generated_at": nowUTCString(), "tasks": tasks}
-	return payload, writeScriptJSONFile(filepath.Join(root, "index.json"), payload)
 }
 
 func matchQuickTask(tasks []map[string]any, quickID string) (map[string]any, error) {

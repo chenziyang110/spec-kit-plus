@@ -557,6 +557,7 @@ func runAPIShow(args []string, stdout io.Writer) int {
 		capability["side_effect"] = "atomically-claims-execution-authority"
 		capability["usage"] = "specify-runtime execution guard <activity-id> --expected-revision <work-revision> --fence <fence> --expected-overview-revision <revision> --expected-overview-sha256 <sha256> --write-scope-json <array> --resources-json <array> [--scope-amendments-json <array>] --reason <text> [--project-root <path>] --format json"
 		capability["input_contract"] = "rebuilds and byte-compares the current overview, then in one transaction rejects duplicate task, file, or semantic ownership conflicts or promotes the entire confirmed set and advances selected -> claimed -> executing without partial authority. Packet scope recovery stays inside this existing guard authority: optional scope amendments require concrete causally necessary paths and reasons, preserve the original packet path/digest/write_scope, append audit state, and remain agent-owned. The runtime marks late discovery from the actual Git delta; any amendment requires independent passing scope-drift-review evidence before completion"
+		capability["quick_shared_index"] = "Quick verifies .planning/quick/index.json separately. Do not claim it in announce, guard, or scope amendments. This does not remove existing Work claims or relax any product/task-directory checks."
 	case "execution.show":
 		capability["side_effect"] = "read-only"
 		capability["usage"] = "specify-runtime execution show <activity-id> [--project-root <path>] --format json"
@@ -573,6 +574,10 @@ func runAPIShow(args []string, stdout io.Writer) int {
 		capability["side_effect"] = "reconciles-work-board-and-refreshes-derived-quick-index"
 		capability["usage"] = "specify-runtime quick preflight [<quick-id>] [--current-work-id <work-id>] [--project-root <path>] --format json"
 		capability["input_contract"] = "Quick-scoped compatibility view for legacy fields and signals; global Fast, Debug, Implement, and Quick coordination uses execution.overview. Returns one quick-coordination-v1 snapshot joining unfinished STATUS.md tasks to live or recovery-held Work Board items through canonical task_ref quick:<id>[#Qn]; confirmed Work Board path overlap and an unbound same-Quick owner are hard blockers, while untracked Quick tasks, board-only work, and unfinished Quick scope overlap are advisory attention signals; current-work-id defaults to SPECIFY_WORK_ID and self identity is never inferred from task_ref alone"
+	case "quick.rebuild-index":
+		capability["side_effect"] = "rebuilds-only-the-runtime-owned-quick-index"
+		capability["usage"] = "specify-runtime quick rebuild-index [--expected-index-sha256 <observed digest or missing>] [--project-root <path>] --format json"
+		capability["input_contract"] = "serializes the STATUS.md-derived projection per worktree. Normal refresh refuses unverified bytes; after inspection and preservation of unexpected bytes, pass the exact observed digest from the blocker to replace only the working index. Does not mutate task artifacts, Git staging, Work scopes, or recovery holds."
 	case "quick.item-start":
 		capability["side_effect"] = "claims-work-scope-and-starts-quick-item"
 		capability["usage"] = "specify-runtime quick item-start <quick-id> --item Qn [--current-work-id <work-id>] [--current-work-fence <fence>] [--project-root <path>] --format json"

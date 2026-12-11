@@ -25,7 +25,8 @@ import (
 // boundary failure from an unavailable Git executable or a cancelled context.
 var ErrNotGitRepository = errors.New("not a git repository")
 
-const emptyGitTreeOID = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+// EmptyGitTreeOID is the baseline for an unborn Git branch.
+const EmptyGitTreeOID = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 
 // Repository describes the paths shared by every worktree belonging to one
 // Git repository. Root is specific to the current worktree, while CommonDir
@@ -282,7 +283,7 @@ func (status WorkspaceStatus) CaptureBaseline() (WorkspaceBaseline, error) {
 	head := status.HeadCommit
 	if head == "" {
 		// Keep later committed-path comparisons deterministic for unborn HEAD.
-		head = emptyGitTreeOID
+		head = EmptyGitTreeOID
 	}
 	digests := make(map[string]string, len(status.DirtyPaths))
 	for _, path := range status.DirtyPaths {
@@ -318,7 +319,8 @@ func isPrivateRuntimeLockPath(pathKey string) bool {
 		return true
 	}
 	switch pathKey {
-	case ".specify/project-cognition/.update.lock", ".planning/learnings/.learning.lock", ".specify/runtime/locks/playbooks.lock":
+	case ".specify/project-cognition/.update.lock", ".planning/learnings/.learning.lock",
+		".specify/runtime/locks/playbooks.lock", ".specify/runtime/locks/quick-index.lock":
 		return true
 	default:
 		return false

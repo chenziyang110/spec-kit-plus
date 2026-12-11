@@ -72,7 +72,9 @@ overview, and require `specify-runtime execution guard` before source writes.
 Checkpoint validation and call `specify-runtime execution complete` only after
 fresh passing validation and terminal workflow state.
 
-For manual leader Work, announce `execution announce --workflow quick --subject-id <quick-id>` with the complete confirmed write scope, the Quick workspace, and `.planning/quick/index.json`. Omit `--item-id`, even for one Q1.
+For manual leader Work, announce `execution announce --workflow quick --subject-id <quick-id>` with the complete confirmed write scope and the task's own Quick workspace. Do not claim or edit `.planning/quick/index.json`; the runtime updates it separately. Omit `--item-id`, even for one Q1.
+
+Before announcing full Quick Work, require `{{specify-subcmd:specify-runtime api ensure --capabilities quick.rebuild-index --format json}}`. On `quick_index_unverified`, inspect and preserve unexpected bytes, run the returned digest-bound rebuild if appropriate, then retry the same gate. Never abandon another Work to repair the index.
 
 The runtime-managed `STATUS.md` Test Design input uses
 `test_design_gate.decision: not_selected|selected|required` plus a

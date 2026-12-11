@@ -123,7 +123,8 @@ def test_quick_template_exists_and_defines_lightweight_tracked_flow() -> None:
     assert "docs-only" in content
     assert "requires_worker" in content or "allow-inline" in content
     assert ".planning/quick/<id>-<slug>/" in content
-    assert ".planning/quick/index.json" in content
+    assert "do not claim or edit `.planning/quick/index.json`" in content
+    assert "api ensure --capabilities quick.rebuild-index" in content
     assert "status.md" in content
     assert "first hard gate" in content
     assert "first hard gate is a targeted" in content

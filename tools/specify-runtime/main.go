@@ -1929,6 +1929,7 @@ func defaultCapabilities() []string {
 		"quick.packet-compile",
 		quickShadowCapability,
 		"quick.preflight",
+		"quick.rebuild-index",
 		"quick.resume",
 		"quick.status",
 		"tasks.build",

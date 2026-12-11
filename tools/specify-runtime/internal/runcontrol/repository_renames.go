@@ -26,7 +26,7 @@ func InspectWorkspaceRenames(ctx context.Context, root, baselineJSON string) ([]
 			return nil, ctx.Err()
 		}
 		// The native Work owner also supports initialized, unborn repositories.
-		base = emptyGitTreeOID
+		base = EmptyGitTreeOID
 	}
 	if baselineJSON != "" {
 		var baseline WorkspaceBaseline
@@ -36,7 +36,7 @@ func InspectWorkspaceRenames(ctx context.Context, root, baselineJSON string) ([]
 		base = baseline.HeadCommit
 	}
 	if base == "" {
-		base = emptyGitTreeOID
+		base = EmptyGitTreeOID
 	}
 	raw, err := runtimecmd.CommandOutputContext(ctx, root, nil, "git", "diff", "--name-status", "-z", "--find-renames", base)
 	if err != nil {

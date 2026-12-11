@@ -423,6 +423,10 @@ class SpecifyRuntimeBindingError(SpecifyRuntimeError):
         )
 
 
+class SpecifyRuntimeUnboundError(SpecifyRuntimeError):
+    """A project was checked and has no runtime binding."""
+
+
 def _is_short_runtime_query(args: Sequence[str]) -> bool:
     if not args or args[0] in {"version", "help", "--help", "-h", "api"}:
         return True
@@ -1131,19 +1135,29 @@ def run_specify_runtime(
     cwd: Path,
     check: bool = True,
     install_if_missing: bool = False,
+    project_runtime_only: bool = False,
 ) -> dict[str, Any]:
-    """Run specify-runtime and parse its JSON object stdout."""
+    """Run specify-runtime and parse its JSON object stdout.
 
-    try:
-        runtime_argv = resolve_specify_runtime_binary(cwd)
-    except SpecifyRuntimeBindingError:
-        # An unusable configured pin is not permission to install or execute
-        # another runtime, even when a caller enables bootstrap installation.
-        raise
-    except SpecifyRuntimeError:
-        if not install_if_missing:
+    Project-only callers can distinguish an unbound project from a broken
+    binding without hashing the pin twice or invoking a PATH/override binary.
+    """
+
+    if project_runtime_only:
+        runtime_argv = _resolve_project_runtime_argv(cwd)
+        if not runtime_argv:
+            raise SpecifyRuntimeUnboundError(f"No project-pinned {RUNTIME_COMMAND} binding")
+    else:
+        try:
+            runtime_argv = resolve_specify_runtime_binary(cwd)
+        except SpecifyRuntimeBindingError:
+            # An unusable configured pin is not permission to install or execute
+            # another runtime, even when a caller enables bootstrap installation.
             raise
-        runtime_argv = [str(ensure_binary())]
+        except SpecifyRuntimeError:
+            if not install_if_missing:
+                raise
+            runtime_argv = [str(ensure_binary())]
     command = [*runtime_argv, *args]
     timeout = _runtime_command_timeout_seconds(args)
     try:

@@ -9,6 +9,7 @@ INCLUDE_ALL="${5:-false}"
 
 python - "$PROJECT_ROOT" "$MODE" "$QUICK_ID" "$TARGET_STATUS" "$INCLUDE_ALL" <<'PY'
 import json
+import os
 import re
 import shutil
 import sys
@@ -269,6 +270,30 @@ def archive_task(task: dict[str, object], quick_root: Path) -> dict[str, object]
     return archived_task
 
 
+def require_unbound_quick(project_root: Path) -> None:
+    # Legacy compatibility only: never race the runtime's verified writer.
+    specify = project_root / ".specify"
+    hint = "Quick state is runtime-managed; use 'specify quick' or the pinned 'specify-runtime quick' command."
+    runtime_refs = (
+        "bin/specify-runtime",
+        "bin/specify-runtime.exe",
+        "runtime/locks/quick-index.lock",
+        "runtime/receipts/quick-index.json",
+    )
+    if any(os.path.lexists(specify / ref) for ref in runtime_refs):
+        raise ValueError(hint)
+    config = specify / "config.json"
+    if os.path.lexists(config):
+        if config.is_symlink() or not config.is_file():
+            raise ValueError(hint)
+        try:
+            payload = json.loads(config.read_text(encoding="utf-8"))
+        except (OSError, ValueError, RecursionError) as exc:
+            raise ValueError(hint) from exc
+        if not isinstance(payload, dict) or {"runtime_launcher", "runtime_launcher_binding"} & payload.keys():
+            raise ValueError(hint)
+
+
 def main() -> int:
     project_root = Path(sys.argv[1]).resolve()
     mode = (sys.argv[2] if len(sys.argv) > 2 else "list").strip().lower()
@@ -276,6 +301,7 @@ def main() -> int:
     target_status = (sys.argv[4] if len(sys.argv) > 4 else "").strip().lower()
     include_all = (sys.argv[5] if len(sys.argv) > 5 else "false").strip().lower() == "true"
 
+    require_unbound_quick(project_root)
     quick_root = project_root / ".planning" / "quick"
     tasks = scan_tasks(quick_root)
     write_index(quick_root, tasks)
