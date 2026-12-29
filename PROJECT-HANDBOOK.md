@@ -469,6 +469,15 @@ partial supersession, resolution, semantic diff, and explicit adoption.
   calls an already installed AssetKit project with bounded argv/time/output.
   Read [Asset Governance](docs/asset-governance.md) and its
   [maintenance contract](docs/agent-guidance/asset-governance.md).
+- **User-facing workflow conclusions**: All installed Classic and Advanced
+  workflow entrypoints and the project-managed context share
+  `templates/command-partials/common/user-facing-conclusion.md`: outcome and
+  verified scope, actual completed work and evidence, unresolved or unverified
+  work with reasons, and actionable next steps. This also covers substantive
+  blocked/non-workflow exits without forcing a workflow entry. Existing owner
+  verdicts, specialized report contracts and formal human acceptance remain
+  authoritative; ordinary questions, progress and internal handoffs do not
+  gain a reporting gate or another artifact.
 - **Workflow SKILL invocation boundary**: All `sp-*` and `spx-*` workflow skills
   are user-invoked only (Classic and Advanced respectively). No passive workflow
   router is installed, and natural-language similarity must not select or enter

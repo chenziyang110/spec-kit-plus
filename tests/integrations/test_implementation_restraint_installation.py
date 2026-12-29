@@ -1,4 +1,4 @@
-"""Deliver one implementation-restraint rule to native, explicitly invoked workflows."""
+"""Deliver shared implementation and conclusion rules to native, explicitly invoked workflows."""
 
 from pathlib import Path
 import tomllib
@@ -13,6 +13,8 @@ from specify_cli.integrations.manifest import IntegrationManifest
 ROOT = Path(__file__).resolve().parents[2]
 FRAGMENT = Path("command-partials/common/implementation-restraint.md")
 HEADING = "## Keep Implementation Proportional"
+CONCLUSION_FRAGMENT = Path("command-partials/common/user-facing-conclusion.md")
+CONCLUSION_HEADING = "## User-Facing Conclusion"
 
 
 @pytest.fixture
@@ -20,9 +22,14 @@ def restraint() -> str:
     return (ROOT / "templates" / FRAGMENT).read_text(encoding="utf-8").strip()
 
 
+@pytest.fixture
+def conclusion() -> str:
+    return (ROOT / "templates" / CONCLUSION_FRAGMENT).read_text(encoding="utf-8").strip()
+
+
 @pytest.mark.parametrize("profile", ["classic", "advanced"])
 def test_every_codex_workflow_skill_gets_the_same_restraint_once(
-    tmp_path: Path, profile: str, restraint: str
+    tmp_path: Path, profile: str, restraint: str, conclusion: str
 ) -> None:
     integration = get_integration("codex")
     manifest = IntegrationManifest("codex", tmp_path)
@@ -51,7 +58,13 @@ def test_every_codex_workflow_skill_gets_the_same_restraint_once(
         content = entry.read_text(encoding="utf-8")
         assert restraint in content, entry
         assert content.count(HEADING) == 1, entry
+        assert conclusion in content, entry
+        assert content.count(CONCLUSION_HEADING) == 1, entry
         assert "User-invoked workflow only" in content, entry
+    # Passive skills must not be turned into final-report workflows.
+    for entry in skills.glob("*/SKILL.md"):
+        if entry.parent.name not in names:
+            assert CONCLUSION_HEADING not in entry.read_text(encoding="utf-8"), entry
 
 
 @pytest.mark.parametrize(
@@ -68,6 +81,7 @@ def test_native_command_formats_and_claude_teams_get_restraint(
     options: dict[str, str],
     entry: str,
     restraint: str,
+    conclusion: str,
 ) -> None:
     integration = get_integration(agent)
     manifest = IntegrationManifest(agent, tmp_path)
@@ -78,11 +92,20 @@ def test_native_command_formats_and_claude_teams_get_restraint(
     content = tomllib.loads(raw)["prompt"] if path.suffix == ".toml" else raw
     assert restraint in content
     assert content.count(HEADING) == 1
+    assert conclusion in content
+    assert content.count(CONCLUSION_HEADING) == 1
 
 
 def test_shared_infra_and_bootstrap_render_restraint_in_existing_project_context(
-    tmp_path: Path, restraint: str
+    tmp_path: Path, restraint: str, conclusion: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # This tests fragment installation and managed-block rendering, not a
+    # machine-local launcher subprocess. Keep launcher selection deterministic.
+    from specify_cli import launcher
+
+    monkeypatch.setattr(
+        launcher, "resolve_specify_launcher_spec", launcher.default_specify_launcher_spec
+    )
     integration = get_integration("codex")
     manifest = IntegrationManifest("codex", tmp_path)
     context = tmp_path / "AGENTS.md"
@@ -96,6 +119,8 @@ def test_shared_infra_and_bootstrap_render_restraint_in_existing_project_context
     assert _install_shared_infra(tmp_path, "ps")
     installed = tmp_path / ".specify" / "templates" / FRAGMENT
     assert installed.read_text(encoding="utf-8").strip() == restraint
+    installed_conclusion = tmp_path / ".specify" / "templates" / CONCLUSION_FRAGMENT
+    assert installed_conclusion.read_text(encoding="utf-8").strip() == conclusion
     assert _bootstrap_integration_context_file(tmp_path, integration, manifest) == context
 
     actual = context.read_text(encoding="utf-8")
@@ -104,5 +129,20 @@ def test_shared_infra_and_bootstrap_render_restraint_in_existing_project_context
     assert "Old block" not in actual
     assert restraint in actual
     assert actual.count(HEADING) == 1
+    assert conclusion in actual
+    assert actual.count(CONCLUSION_HEADING) == 1
     _bootstrap_integration_context_file(tmp_path, integration, manifest)
     assert context.read_text(encoding="utf-8") == actual
+
+
+def test_conclusion_rule_covers_four_elements_without_new_gate(conclusion: str) -> None:
+    for label in (
+        "Outcome and scope",
+        "Done and verified",
+        "Not done and gaps",
+        "Next action",
+    ):
+        assert f"**{label}**" in conclusion
+    assert "ongoing questions or discussion" in conclusion
+    assert "internal child-workflow handoffs" in conclusion
+    assert "not a new report file, task, validation step, approval, or authority" in conclusion

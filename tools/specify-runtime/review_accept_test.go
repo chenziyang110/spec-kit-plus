@@ -584,6 +584,22 @@ func TestReviewPrepareValidateAndCloseout(t *testing.T) {
 		t.Fatalf("validate draft = %#v", validated)
 	}
 
+	// Draft validity is not authorization to complete Review.
+	statePath := filepath.Join(featureDir, reviewStateFilename)
+	beforeDraftClose := optionalFileSHA256(statePath)
+	out.Reset()
+	if code := runReview([]string{"closeout", "--project-root", projectRoot, "--feature-dir", featureRel, "--expected-revision", "4", "--format", "json"}, &out); code != 10 {
+		t.Fatalf("draft closeout must block: exit=%d output=%s", code, out.String())
+	}
+	if optionalFileSHA256(statePath) != beforeDraftClose {
+		t.Fatal("blocked draft closeout rewrote the Review state")
+	}
+	blocked := readReviewAcceptEnvelope(t, out.Bytes())
+	assertCloseoutConclusion(t, blocked, "BLOCKED", "No current terminal Review", "status=approved")
+	if hook := validateHookArtifactSemantics(projectRoot, featureDir, featureRel, "review"); hook.Status == "ok" {
+		t.Fatalf("draft Review bypassed terminal workflow artifact gate: %#v", hook)
+	}
+
 	bindReadyReviewTarget(t, projectRoot, featureDir, featureRel, "RS-1")
 	state = readReviewAcceptJSON(t, filepath.Join(featureDir, reviewStateFilename))
 	state["status"] = "approved"
@@ -601,9 +617,11 @@ func TestReviewPrepareValidateAndCloseout(t *testing.T) {
 		t.Fatalf("closeout exit = %d output = %s", code, out.String())
 	}
 	closed := readReviewAcceptEnvelope(t, out.Bytes())
-	if closed.Status != "ok" || !equalStringSlices(closed.NextArgv[1:], []string{"workflow", "complete-stage", "--feature-dir", featureRel, "--expected-revision", "4", "--format", "json"}) {
+	if closed.Status != "ok" || !equalStringSlices(closed.NextArgv[1:], []string{"workflow", "complete-stage", "--feature-dir", featureRel, "--expected-revision", "4", "--format", "json", "--project-root", projectRoot}) {
 		t.Fatalf("closeout = %#v", closed)
 	}
+	assertCloseoutConclusion(t, closed, "PASS", "RS-1", "Human Acceptance")
+	assertCloseoutConclusion(t, closed, "PASS", "review-evidence/runtime-ready-RS-1.json", "stage-completion is still pending")
 }
 
 func TestReviewPrepareUpgradesPreExceptionV2StateInPlace(t *testing.T) {
@@ -812,7 +830,12 @@ func TestReviewHardwareExceptionRequiresExactHumanConfirmation(t *testing.T) {
 func TestAcceptPrepareValidateCloseoutAndRouteRepair(t *testing.T) {
 	projectRoot, featureDir, featureRel := newReviewAcceptWorkflowFeature(t, "102-accept")
 	writeReviewAcceptWorkflowStateFixture(t, featureDir, "102-accept", 9, "accept", "active", nil)
-	mustWriteReviewAcceptJSON(t, filepath.Join(featureDir, implementationHandoffFilename), reviewAcceptHandoffFixture(projectRoot, featureDir, 8))
+	handoff := reviewAcceptHandoffFixture(projectRoot, featureDir, 8)
+	frozenScenario := findObjectByID(handoff["human_acceptance_scenarios"], "HA-S-1")
+	frozenScenario["obligation_ids"] = []any{"HA-O-1"}
+	frozenScenario["steps"] = []any{map[string]any{"id": "step-1", "action": "Open the fixture's official entrypoint", "expected_result": "Ready view visible", "evidence_requirement": "human response", "risk": "low"}}
+	handoff["human_acceptance_contract_sha256"] = canonicalJSONSHA256(map[string]any{"human_acceptance_obligations": handoff["human_acceptance_obligations"], "human_acceptance_scenarios": handoff["human_acceptance_scenarios"]})
+	mustWriteReviewAcceptJSON(t, filepath.Join(featureDir, implementationHandoffFilename), handoff)
 	reviewState := approvedReviewStateFixture(t, projectRoot, featureDir, featureRel, 8)
 	mustWriteReviewAcceptJSON(t, filepath.Join(featureDir, reviewStateFilename), reviewState)
 
@@ -827,6 +850,15 @@ func TestAcceptPrepareValidateCloseoutAndRouteRepair(t *testing.T) {
 	acceptance := readReviewAcceptJSON(t, filepath.Join(featureDir, humanAcceptanceFilename))
 	if acceptance["status"] != "draft" || int(acceptance["version"].(float64)) != humanAcceptanceStateVersion {
 		t.Fatalf("acceptance state = %#v", acceptance)
+	}
+	scenario := findObjectByID(acceptance["scenarios"], "HA-S-1")
+	step := findObjectByID(scenario["steps"], "step-1")
+	confirmationID := stringField(step, "confirmation_id")
+	decisionID := nestedString(acceptance, "overall", "decision_confirmation_id")
+	snapshot := nestedString(acceptance, "source", "reviewed_snapshot_sha256")
+	if !strings.HasPrefix(confirmationID, "HC-") || decisionID == confirmationID || !strings.HasPrefix(decisionID, "HC-") ||
+		snapshot == "" || scenario["runtime_target_id"] != "RT-RS-1" || step["result"] != "pending" {
+		t.Fatalf("prepare did not create usable empty Human Acceptance proof slots: %#v", acceptance)
 	}
 
 	out.Reset()
@@ -846,13 +878,85 @@ func TestAcceptPrepareValidateCloseoutAndRouteRepair(t *testing.T) {
 		"next_command":   "workflow closeout",
 	}
 	mustWriteReviewAcceptJSON(t, filepath.Join(featureDir, humanAcceptanceFilename), accepted)
+	beforeUnverifiedClose := optionalFileSHA256(filepath.Join(featureDir, humanAcceptanceFilename))
+	out.Reset()
+	if code := runAccept([]string{"closeout", "--project-root", projectRoot, "--feature-dir", featureRel, "--expected-revision", "9", "--format", "json"}, &out); code != 10 {
+		t.Fatalf("acceptance without required human evidence must block: exit=%d output=%s", code, out.String())
+	}
+	if optionalFileSHA256(filepath.Join(featureDir, humanAcceptanceFilename)) != beforeUnverifiedClose {
+		t.Fatal("blocked acceptance closeout rewrote the state")
+	}
+	blocked := readReviewAcceptEnvelope(t, out.Bytes())
+	if blocked.Data["accepted"] != false {
+		t.Fatalf("unverified human acceptance flagged accepted: %#v", blocked)
+	}
+	assertCloseoutConclusion(t, blocked, "BLOCKED", "does not establish verified human acceptance", "HA-S-1")
+	if hook := validateHookArtifactSemantics(projectRoot, featureDir, featureRel, "accept"); hook.Status == "ok" {
+		t.Fatalf("unverified Human Acceptance bypassed workflow artifact gate: %#v", hook)
+	}
+
+	// Existing accept-owned artifact can record the real human results in the generated slots.
+	acceptedScenario := findObjectByID(accepted["scenarios"], "HA-S-1")
+	acceptedScenario["verdict"] = "pass"
+	acceptedTarget := findObjectByID(accepted["runtime_targets"], "RT-RS-1")
+	acceptedTarget["acceptance_status"] = "ready"
+	acceptedStep := findObjectByID(acceptedScenario["steps"], "step-1")
+	acceptedStep["result"] = "pass"
+	acceptedStep["observed_result"] = "The human replied that the ready view was visible."
+	evidence := func(id, target, actor, statement string) []any {
+		return []any{map[string]any{"actor": actor, "source": "human-reply", "statement": statement, "confirmation_id": id, "runtime_target_id": target, "reviewed_snapshot_sha256": snapshot}}
+	}
+	acceptedStep["evidence"] = evidence(confirmationID, "RT-RS-1", "agent", "Agent saw the ready view.")
+	overall := accepted["overall"].(map[string]any)
+	overall["decision_confirmation_id"] = decisionID
+	overall["decision_evidence"] = evidence(decisionID, "all-reviewed-targets", "human", "Human explicitly accepts.")
+	mustWriteReviewAcceptJSON(t, filepath.Join(featureDir, humanAcceptanceFilename), accepted)
+	out.Reset()
+	if code := runAccept([]string{"closeout", "--project-root", projectRoot, "--feature-dir", featureRel, "--expected-revision", "9", "--format", "json"}, &out); code != 10 || !strings.Contains(out.String(), "agent evidence cannot substitute") {
+		t.Fatalf("agent observation cannot substitute for human proof: exit=%d output=%s", code, out.String())
+	}
+	acceptedStep["evidence"] = evidence(confirmationID, "RT-RS-1", "human", "I see the ready view.")
+	mustWriteReviewAcceptJSON(t, filepath.Join(featureDir, humanAcceptanceFilename), accepted)
 	out.Reset()
 	if code := runAccept([]string{"closeout", "--project-root", projectRoot, "--feature-dir", featureRel, "--expected-revision", "9", "--format", "json"}, &out); code != 0 {
 		t.Fatalf("closeout exit = %d output = %s", code, out.String())
 	}
 	closed := readReviewAcceptEnvelope(t, out.Bytes())
-	if closed.Status != "ok" || !equalStringSlices(closed.NextArgv[1:], []string{"workflow", "closeout", "--feature-dir", featureRel, "--expected-revision", "9", "--format", "json"}) {
+	if closed.Status != "ok" || !equalStringSlices(closed.NextArgv[1:], []string{"workflow", "closeout", "--feature-dir", featureRel, "--expected-revision", "9", "--format", "json", "--project-root", projectRoot}) {
 		t.Fatalf("accept closeout = %#v", closed)
+	}
+	assertCloseoutConclusion(t, closed, "PASS", "HA-S-1", "Workflow closeout is still pending")
+
+	// Completed legacy snapshots must remain byte-for-byte immutable on prepare.
+	legacy := cloneAny(accepted).(map[string]any)
+	legacySource := legacy["source"].(map[string]any)
+	delete(legacySource, "reviewed_snapshot_sha256")
+	delete(legacySource, "acceptance_universe_sha256")
+	legacyPath := filepath.Join(featureDir, humanAcceptanceFilename)
+	terminalPath := filepath.Join(featureDir, ".human-acceptance-terminal.json")
+	mustWriteReviewAcceptJSON(t, legacyPath, legacy)
+	mustWriteReviewAcceptJSON(t, terminalPath, legacy)
+	legacySHA := optionalFileSHA256(legacyPath)
+	out.Reset()
+	if code := runAccept([]string{"prepare", "--project-root", projectRoot, "--feature-dir", featureRel, "--format", "json"}, &out); code != 0 {
+		t.Fatalf("archived prepare exit = %d output = %s", code, out.String())
+	}
+	archived := readReviewAcceptEnvelope(t, out.Bytes())
+	if optionalFileSHA256(legacyPath) != legacySHA || optionalFileSHA256(terminalPath) != legacySHA || !equalStringSlices(archived.NextArgv[1:], []string{"workflow", "show", "--feature-dir", featureRel, "--format", "json", "--project-root", projectRoot}) {
+		t.Fatalf("archived prepare must preserve existing bytes and return workflow show: %#v", archived)
+	}
+	if err := os.Remove(legacyPath); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	if code := runAccept([]string{"prepare", "--project-root", projectRoot, "--feature-dir", featureRel, "--format", "json"}, &out); code != 10 {
+		t.Fatalf("missing archived acceptance must block without recreating: exit=%d output=%s", code, out.String())
+	}
+	if _, err := os.Stat(legacyPath); !os.IsNotExist(err) || optionalFileSHA256(terminalPath) != legacySHA {
+		t.Fatalf("archived prepare changed missing state or snapshot: %v", err)
+	}
+	if err := os.Remove(terminalPath); err != nil {
+		t.Fatal(err)
 	}
 
 	rejected := cloneAny(acceptance).(map[string]any)
@@ -910,6 +1014,38 @@ func TestAcceptPrepareValidateCloseoutAndRouteRepair(t *testing.T) {
 	if findings := repairReview["findings"].([]any); len(findings) != 1 || findings[0].(map[string]any)["origin_acceptance_finding_id"] != "HA-1" {
 		t.Fatalf("acceptance repair findings = %#v", findings)
 	}
+
+	t.Run("empty frozen acceptance universe still requires human decision", func(t *testing.T) {
+		root, dir, rel := newReviewAcceptWorkflowFeature(t, "103-accept-empty")
+		writeReviewAcceptWorkflowStateFixture(t, dir, "103-accept-empty", 9, "accept", "active", nil)
+		h := reviewAcceptHandoffFixture(root, dir, 8)
+		h["human_acceptance_obligations"], h["human_acceptance_scenarios"] = []any{}, []any{}
+		h["human_acceptance_contract_sha256"] = canonicalJSONSHA256(map[string]any{"human_acceptance_obligations": h["human_acceptance_obligations"], "human_acceptance_scenarios": h["human_acceptance_scenarios"]})
+		mustWriteReviewAcceptJSON(t, filepath.Join(dir, implementationHandoffFilename), h)
+		mustWriteReviewAcceptJSON(t, filepath.Join(dir, reviewStateFilename), approvedReviewStateFixture(t, root, dir, rel, 8))
+		var result bytes.Buffer
+		if code := runAccept([]string{"prepare", "--project-root", root, "--feature-dir", rel, "--format", "json"}, &result); code != 0 {
+			t.Fatalf("empty-universe prepare = %d: %s", code, result.String())
+		}
+		path := filepath.Join(dir, humanAcceptanceFilename)
+		state := readReviewAcceptJSON(t, path)
+		state["status"] = "accepted"
+		overall := state["overall"].(map[string]any)
+		overall["verdict"], overall["human_decision"] = "pass", "accept"
+		mustWriteReviewAcceptJSON(t, path, state)
+		args := []string{"closeout", "--project-root", root, "--feature-dir", rel, "--expected-revision", "9", "--format", "json"}
+		result.Reset()
+		if code := runAccept(args, &result); code != 10 || !strings.Contains(result.String(), "separate explicit structured human acceptance confirmation") {
+			t.Fatalf("empty-universe still requires decision, exit=%d: %s", code, result.String())
+		}
+		overall["decision_evidence"] = []any{map[string]any{"actor": "human", "source": "human-reply", "statement": "I accept the non-user-facing change.", "confirmation_id": overall["decision_confirmation_id"], "runtime_target_id": "all-reviewed-targets", "reviewed_snapshot_sha256": nestedString(state, "source", "reviewed_snapshot_sha256")}}
+		mustWriteReviewAcceptJSON(t, path, state)
+		result.Reset()
+		if code := runAccept(args, &result); code != 0 {
+			t.Fatalf("empty-universe with human decision must closeout, exit=%d: %s", code, result.String())
+		}
+		assertCloseoutConclusion(t, readReviewAcceptEnvelope(t, result.Bytes()), "PASS", "scenarios: none", "Workflow closeout is still pending")
+	})
 }
 
 func declareReviewAcceptImplementationPaths(t *testing.T, featureDir string, paths ...string) {
@@ -1184,5 +1320,24 @@ func writeReviewAcceptWorkflowStateFixture(t *testing.T, featureDir, featureID s
 	}
 	if err := os.WriteFile(filepath.Join(featureDir, "workflow.json"), append(raw, '\n'), 0o644); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func assertCloseoutConclusion(t *testing.T, env Envelope, level, doneContains, gapsContain string) {
+	t.Helper()
+	conclusion, _ := env.Data["final_conclusion"].(map[string]any)
+	verdict, _ := conclusion["verdict"].(map[string]any)
+	if stringField(verdict, "level") != level || stringField(verdict, "scope_boundary") == "" ||
+		!strings.Contains(stringField(conclusion, "done_summary"), doneContains) ||
+		!strings.Contains(stringField(conclusion, "not_done_and_gaps"), gapsContain) {
+		t.Fatalf("unexpected %s final conclusion: %#v", level, conclusion)
+	}
+	actions := listValue(conclusion["next_actions"])
+	if len(actions) != 1 {
+		t.Fatalf("expected one actionable next step: %#v", actions)
+	}
+	action, _ := actions[0].(map[string]any)
+	if !equalStringSlices(listStrings(action["resume_argv"]), env.NextArgv) || stringField(action, "owner") == "" || stringField(action, "unblock") == "" {
+		t.Fatalf("conclusion resume argv or owner inconsistent with actual response: %#v vs %#v", action, env.NextArgv)
 	}
 }

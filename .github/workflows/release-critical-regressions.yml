@@ -56,13 +56,15 @@ jobs:
         working-directory: tools/specify-runtime
         run: >-
           go test -count=1 . ./internal/cli ./internal/specvalidate
-          -run '^(TestProactive|TestAdmissionDoesNotQueue|TestCloseoutBaselineRecoveryArgv|TestBoundNativeActivityGreenfieldDebt|TestLegacyGreenfieldExactDebtReplay|TestLegacyCommittedGreenfieldWithoutNativeProof|TestBoundDoGreenfieldDebt|TestGreenfieldQuickRequiresJoinedOwner|TestSourceEvidenceProjectRootAlias|TestDoPrepareDeclaredFileArguments|TestDoPrepareArtifactPathExceptionPreservesSafetyRules|TestIssue173LegacyQueueReplaysAdoptionInOrder|TestIssue174JoinedImplementGreenfieldCloseout|TestIssue174RuntimeArgvSelectsCrossProjectRuntime|TestIssue175)'
+          -run '^(TestProactive|TestAdmissionDoesNotQueue|TestCloseoutBaselineRecoveryArgv|TestBoundNativeActivityGreenfieldDebt|TestLegacyGreenfieldExactDebtReplay|TestLegacyCommittedGreenfieldWithoutNativeProof|TestBoundDoGreenfieldDebt|TestGreenfieldQuickRequiresJoinedOwner|TestSourceEvidenceProjectRootAlias|TestDoPrepareDeclaredFileArguments|TestDoPrepareArtifactPathExceptionPreservesSafetyRules|TestIssue173LegacyQueueReplaysAdoptionInOrder|TestIssue174JoinedImplementGreenfieldCloseout|TestIssue174RuntimeArgvSelectsCrossProjectRuntime|TestIssue175|TestReviewPrepareValidateAndCloseout|TestAcceptPrepareValidateCloseoutAndRouteRepair)'
       - name: Install test dependencies
         run: uv sync --extra test
       - name: Check new install, in-place upgrade and native hooks
         run: >-
           uv run pytest -q
           tests/integrations/test_skill_layout.py
+          tests/integrations/test_implementation_restraint_installation.py::test_every_codex_workflow_skill_gets_the_same_restraint_once
+          tests/test_review_workflow_contract.py::test_review_accept_use_verified_final_conclusion
           tests/codex_team/test_notify_hook_init.py
           'tests/integrations/test_do_installation.py::test_real_init_installs_do_and_shared_playbook_schemas[ps-classic-sp]'
           tests/integrations/test_do_installation.py::test_real_init_additive_profiles_preserve_do_edits_and_local_methods

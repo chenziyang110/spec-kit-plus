@@ -674,3 +674,20 @@ def test_spx_implement_does_not_split_the_system_review_acceptance_sentence() ->
 
     assert "system review. acceptance." not in skill
     assert "task completion is not system review. never claim completion" in skill
+
+
+def test_review_accept_use_verified_final_conclusion():
+    for relative in (
+        "templates/commands/review.md",
+        "templates/advanced-skills/spx-review/SKILL.md",
+    ):
+        text = _flat(_read(relative))
+        assert "data.final_conclusion" in text
+        assert "actual result" in text and "human accept" in text
+    for relative in (
+        "templates/commands/accept.md",
+        "templates/advanced-skills/spx-accept/SKILL.md",
+    ):
+        text = _flat(_read(relative))
+        assert "data.final_conclusion" in text
+        assert "workflow closeout" in text and "only after" in text

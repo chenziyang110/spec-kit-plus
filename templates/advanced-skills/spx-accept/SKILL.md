@@ -86,9 +86,9 @@ and broad regression proof. Human performs the frozen new-or-changed requirement
 journey from the real entrypoint; Agent preparation, automation, or inspection
 never counts as human PASS.
 
-This workflow owns human product acceptance, not code review. It may mutate only
-`human-acceptance.json` through launcher-bound `specify-runtime accept` subcommands and acceptance-owned rich
-`workflow-state.md` fields through targeted `artifact show`; aggregate multiple
+This workflow owns human product acceptance, not code review. Use
+`specify-runtime accept` and leased `artifact patch` / `patch-batch` for acceptance-owned readiness, actual human confirmations, observations and progress in `human-acceptance.json`. Preserve frozen identity and universe. Acceptance-owned rich
+`workflow-state.md` fields use targeted `artifact show`; aggregate multiple
 same-checkpoint section deltas into one prepared lease plus `artifact patch-batch`.
 Older runtimes fall back to a fresh leased `artifact patch` per changed section.
 It never submits or reconstructs the
@@ -124,6 +124,6 @@ then execute that successful response's `next_argv` verbatim; it is the
 revision-bound workflow-runtime closeout command, so do not reconstruct it.
 Preserve the human's actual final decision and its structured confirmation in
 the product acceptance record. Acceptance closeout does not authorize a branch
-change, merge, push, deployment, or publication. Report what the human personally
+change, merge, push, deployment, or publication. Use Accept closeout's `data.final_conclusion` when provided, and report terminal workflow completion only after executing its workflow closeout successfully. Report what the human personally
 verified, residual risk, durable state, and any separately authorized remaining
 delivery action without invoking it automatically.

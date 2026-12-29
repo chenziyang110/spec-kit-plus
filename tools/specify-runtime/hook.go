@@ -509,8 +509,8 @@ func validateHookArtifactSemantics(projectRoot, featurePath, featureRel, command
 			return env
 		}
 		validation := service.validateReview(feature)
-		if !validation.valid {
-			return hookSemanticErrors(command, featureRel, validation.errors)
+		if errors := reviewTerminalErrors(validation); len(errors) != 0 {
+			return hookSemanticErrors(command, featureRel, errors)
 		}
 		return hookSemanticOK(command, featureRel)
 	case "accept":

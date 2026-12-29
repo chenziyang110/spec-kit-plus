@@ -36,6 +36,7 @@ if TYPE_CHECKING:
 
 
 IMPLEMENTATION_RESTRAINT_PATH = Path("command-partials/common/implementation-restraint.md")
+USER_FACING_CONCLUSION_PATH = Path("command-partials/common/user-facing-conclusion.md")
 
 
 EPISTEMIC_CONTRACT_GUIDANCE = (
@@ -1629,13 +1630,17 @@ class IntegrationBase(ABC):
         return "\n".join(rendered_lines) + "\n\n"
 
     @staticmethod
-    def _include_implementation_restraint(content: str, templates_root: Path) -> str:
-        path = templates_root / IMPLEMENTATION_RESTRAINT_PATH
-        if not path.is_file():
+    def _include_shared_workflow_guidance(content: str, templates_root: Path) -> str:
+        guidance_blocks = []
+        for path in (IMPLEMENTATION_RESTRAINT_PATH, USER_FACING_CONCLUSION_PATH):
+            fragment = templates_root / path
+            if fragment.is_file():
+                guidance = fragment.read_text(encoding="utf-8").strip()
+                if guidance and guidance not in content:
+                    guidance_blocks.append(guidance)
+        if not guidance_blocks:
             return content
-        guidance = path.read_text(encoding="utf-8").strip()
-        if not guidance or guidance in content:
-            return content
+        guidance = "\n\n".join(guidance_blocks)
         frontmatter, body = IntegrationBase._split_frontmatter(content)
         if frontmatter:
             return f"---\n{frontmatter}---\n\n{guidance}\n\n{body.lstrip()}"
@@ -1657,7 +1662,7 @@ class IntegrationBase(ABC):
         )
 
         if template_path is not None and template_path.parent.name == "commands":
-            content = IntegrationBase._include_implementation_restraint(
+            content = IntegrationBase._include_shared_workflow_guidance(
                 content, template_path.parent.parent
             )
             asset_contract_path = (
@@ -3245,7 +3250,7 @@ class SkillsIntegration(IntegrationBase):
             commands_dir is not None
             and CommandRegistrar.is_user_invoked_workflow_skill(skill_name)
         ):
-            processed_body = "\n" + self._include_implementation_restraint(
+            processed_body = "\n" + self._include_shared_workflow_guidance(
                 processed_body, commands_dir.parent
             ).lstrip("\r\n")
 

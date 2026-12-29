@@ -36,7 +36,7 @@ external delivery remains a separate explicitly authorized action.
 ## Workflow Boundary
 
 - This is human product acceptance, not the task review embedded in `sp-implement` or the mandatory system proof-and-repair work owned by `sp-review`.
-- This workflow may mutate `human-acceptance.json` only through `specify-runtime accept` and acceptance-owned rich `workflow-state.md` fields only through a leased `specify-runtime artifact patch`. It never authors compact `workflow.json`; only `specify-runtime workflow` changes that phase lock. It must not edit production source, tests, specs, plans, tasks, or implementation lifecycle records.
+- This workflow may mutate `human-acceptance.json` through `specify-runtime accept` and leased `specify-runtime artifact patch` / `patch-batch` for acceptance-owned readiness, the human's actual confirmations, observations and progress. Use leased artifact patches for acceptance-owned rich `workflow-state.md` fields; never overwrite frozen identity or universe. It never authors compact `workflow.json`; only `specify-runtime workflow` changes that phase lock. It must not edit production source, tests, specs, plans, tasks, or implementation lifecycle records.
 - Safe reversible acceptance-session operations are allowed: start or stop an approved local/sandbox target, check readiness, open the reviewed start location, and prepare or reset isolated test fixtures through documented commands. Preserve Review's immutable target identity and record only acceptance-session readiness/actions; these operations do not authorize production mutation, deployment, or the human's verdict.
 - Technical implementation and system Review can be complete while human acceptance remains pending. Never collapse those statuses.
 - If the reviewed fingerprint, Review evidence, runtime-target digest, or implementation summary fingerprint changed, mark acceptance stale and return to `{{invoke:review}}` before rebuilding the guide. Never reuse a previous PASS after a repair or against changed implementation evidence.
@@ -52,7 +52,7 @@ external delivery remains a separate explicitly authorized action.
 
 ## Completion Reply
 
-On acceptance, summarize in the human's language:
+Use Accept closeout's `data.final_conclusion` when provided, keeping its verified scope and unresolved observations. Report terminal workflow completion only after the returned workflow closeout succeeds. On acceptance, summarize in the human's language:
 
 - what they personally verified;
 - which scenarios passed and any intentionally unrun optional scenarios;

@@ -2082,24 +2082,27 @@ func (service reviewAcceptService) closeoutReview(featureDir string, expectedRev
 		return blockedEnvelope("review closeout revision mismatch", "expected revision does not match workflow revision")
 	}
 	validation := service.validateReview(feature)
-	if !validation.valid {
+	if terminalErrors := reviewTerminalErrors(validation); len(terminalErrors) != 0 {
 		env := NewEnvelope("blocked", "review closeout blocked")
-		env.Blockers = append(env.Blockers, strings.Join(validation.errors, "; "))
+		env.Blockers = append(env.Blockers, strings.Join(terminalErrors, "; "))
 		env.Data["valid"] = false
 		env.Data["fresh"] = validation.fresh
 		env.Data["state_path"] = filepath.Join(feature.rel, reviewStateFilename)
 		env.ShowArgv = reviewShowArgv(feature.rel)
 		env.NextArgv = []string{"specify-runtime", "review", "resume-audit", "--feature-dir", feature.rel, "--format", "json"}
+		setReviewConclusion(&env, feature, validation)
 		return env
 	}
 	// Review repair has a real terminal owner; read-only Review may reuse the
 	// current Implement proof, while repairs require their own current receipt.
-	if state, err := readJSONObject(filepath.Join(feature.abs, reviewStateFilename)); err == nil {
-		assignments, _ := state["fix_assignments"].([]any)
-		if len(assignments) > 0 {
-			if err := requireMutationCognitionReceipt(feature.abs, "sp-review"); err != nil {
-				return blockedEnvelope("Review repair source binding is not current", err.Error())
-			}
+	assignments, _ := validation.state["fix_assignments"].([]any)
+	if len(assignments) > 0 {
+		if err := requireMutationCognitionReceipt(feature.abs, "sp-review"); err != nil {
+			env := blockedEnvelope("Review repair source binding is not current", err.Error())
+			env.ShowArgv = reviewShowArgv(feature.rel)
+			env.NextArgv = reviewShowArgv(feature.rel)
+			setReviewConclusion(&env, feature, validation)
+			return env
 		}
 	}
 	env = NewEnvelope("ok", "system review is approved and ready for workflow stage completion")
@@ -2108,6 +2111,7 @@ func (service reviewAcceptService) closeoutReview(featureDir string, expectedRev
 	env.Data["state_path"] = filepath.Join(feature.rel, reviewStateFilename)
 	env.ShowArgv = reviewShowArgv(feature.rel)
 	env.NextArgv = workflowCompleteArgv(reviewAcceptWorkflowFeature(feature), expectedRevision)
+	setReviewConclusion(&env, feature, validation)
 	return env
 }
 
@@ -2116,10 +2120,33 @@ func (service reviewAcceptService) prepareHumanAcceptance(featureDir string) Env
 	if !ok {
 		return env
 	}
+	statePath := filepath.Join(feature.abs, humanAcceptanceFilename)
+	release, lockEnv, locked := acquireReviewAcceptLock(filepath.Join(feature.abs, ".human-acceptance.lock"))
+	if !locked {
+		return lockEnv
+	}
+	defer release()
+	// A terminal snapshot is immutable even when its old state predates proof-slot
+	// materialization. Inspect it under the same lock as workflow closeout.
+	snapshotPath := filepath.Join(feature.abs, ".human-acceptance-terminal.json")
+	if _, markerErr := os.Lstat(snapshotPath); !os.IsNotExist(markerErr) {
+		env := blockedEnvelope("terminal human acceptance is immutable", "preserve the terminal snapshot and current acceptance; inspect workflow show")
+		snapshot, snapshotErr := os.ReadFile(snapshotPath)
+		current, currentErr := os.ReadFile(statePath)
+		var existing map[string]any
+		if markerErr == nil && snapshotErr == nil && currentErr == nil && bytes.Equal(snapshot, current) &&
+			json.Unmarshal(current, &existing) == nil && existing != nil {
+			env = NewEnvelope("ok", "terminal human acceptance is already recorded and preserved")
+			env.Data = existing
+		}
+		env.ShowArgv = workflowShowArgv(reviewAcceptWorkflowFeature(feature))
+		env.NextArgv = env.ShowArgv
+		return env
+	}
 	reviewValidation := service.validateReview(feature)
-	if !reviewValidation.valid || reviewValidation.state == nil || reviewValidation.state["status"] != "approved" {
+	if terminalErrors := reviewTerminalErrors(reviewValidation); len(terminalErrors) != 0 {
 		env := NewEnvelope("blocked", "human acceptance requires fresh approved review")
-		env.Blockers = append(env.Blockers, strings.Join(reviewValidation.errors, "; "))
+		env.Blockers = append(env.Blockers, strings.Join(terminalErrors, "; "))
 		env.NextArgv = []string{"specify-runtime", "review", "resume-audit", "--feature-dir", feature.rel, "--format", "json"}
 		return env
 	}
@@ -2130,16 +2157,15 @@ func (service reviewAcceptService) prepareHumanAcceptance(featureDir string) Env
 	}
 	reviewSHA := optionalFileSHA256(filepath.Join(feature.abs, reviewStateFilename))
 	handoffSHA := optionalFileSHA256(handoffPath)
-	statePath := filepath.Join(feature.abs, humanAcceptanceFilename)
-	release, lockEnv, locked := acquireReviewAcceptLock(filepath.Join(feature.abs, ".human-acceptance.lock"))
-	if !locked {
-		return lockEnv
-	}
-	defer release()
 	if existing, err := readJSONObject(statePath); err == nil {
 		if source, ok := existing["source"].(map[string]any); ok &&
 			stringField(source, "review_state_sha256") == reviewSHA &&
 			stringField(source, "implementation_handoff_sha256") == handoffSHA {
+			if materializeAcceptanceProofSlots(existing, handoff, reviewValidation) {
+				if err := writeReviewAcceptJSONAtomic(statePath, existing); err != nil {
+					return errorEnvelope("failed to update pending Human Acceptance proof slots", err)
+				}
+			}
 			env := NewEnvelope("ok", "human acceptance state is already prepared")
 			env.Data = existing
 			env.ShowArgv = acceptShowArgv(feature.rel)
@@ -2149,6 +2175,7 @@ func (service reviewAcceptService) prepareHumanAcceptance(featureDir string) Env
 		return blockedEnvelope("existing human acceptance state is stale", "preserve existing human-acceptance.json before restarting acceptance")
 	}
 	state := newHumanAcceptanceState(feature, handoff, reviewValidation.state, handoffSHA, reviewSHA)
+	materializeAcceptanceProofSlots(state, handoff, reviewValidation)
 	if err := writeReviewAcceptJSONAtomic(statePath, state); err != nil {
 		return errorEnvelope("failed to write human acceptance state", err)
 	}
@@ -2331,6 +2358,7 @@ func (service reviewAcceptService) closeoutHumanAcceptance(featureDir string, ex
 		env.Data["next_command"] = result.nextCommand
 		env.ShowArgv = acceptShowArgv(feature.rel)
 		env.NextArgv = []string{"specify-runtime", "accept", "validate", "--feature-dir", feature.rel, "--format", "json"}
+		setHumanAcceptanceConclusion(&env, feature, result)
 		return env
 	}
 	env = NewEnvelope("ok", "human acceptance is accepted and ready for workflow closeout")
@@ -2339,6 +2367,7 @@ func (service reviewAcceptService) closeoutHumanAcceptance(featureDir string, ex
 	env.Data["state_path"] = filepath.Join(feature.rel, humanAcceptanceFilename)
 	env.ShowArgv = acceptShowArgv(feature.rel)
 	env.NextArgv = workflowCloseoutArgv(reviewAcceptWorkflowFeature(feature), expectedRevision)
+	setHumanAcceptanceConclusion(&env, feature, result)
 	return env
 }
 
@@ -2640,6 +2669,7 @@ func boolFieldDefault(payload map[string]any, key string, fallback bool) bool {
 }
 
 type acceptanceValidationResult struct {
+	reviewVerdict string
 	valid         bool
 	accepted      bool
 	stale         bool
@@ -2684,9 +2714,16 @@ func (service reviewAcceptService) validateHumanAcceptance(feature reviewAcceptF
 	if open := acceptanceOpenFindingRoutes(state); len(open) > 0 {
 		errors = append(errors, "accepted human acceptance cannot contain open findings")
 	}
+	reviewVerdict := ""
+	if status == "accepted" {
+		review := service.validateReview(feature)
+		reviewVerdict = nestedString(review.state, "final", "verdict")
+		errors = append(errors, validateAcceptedHumanEvidence(feature, state, review)...)
+	}
 	return acceptanceValidationResult{
 		valid:         len(errors) == 0,
-		accepted:      status == "accepted",
+		accepted:      status == "accepted" && len(errors) == 0,
+		reviewVerdict: reviewVerdict,
 		stale:         stale,
 		errors:        errors,
 		findingRoutes: acceptanceOpenFindingRoutes(state),

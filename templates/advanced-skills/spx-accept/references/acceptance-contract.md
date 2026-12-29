@@ -27,9 +27,8 @@ Use CLI-owned `workflow.json` as the required phase lock. Use rich
 
 - `active_command: sp-accept`
 - `phase_mode: acceptance-only`
-- allowed writes: `human-acceptance.json` through the launcher-bound `accept`
-  CLI subcommands, plus
-  acceptance-owned rich `workflow-state.md` fields through an artifact lease;
+- allowed writes: `human-acceptance.json` through launcher-bound `accept`
+  subcommands or a leased `artifact patch` / `patch-batch` for acceptance-owned readiness, actual human confirmations and progress; preserve frozen identity and universe. Acceptance-owned rich `workflow-state.md` fields also use an artifact lease;
   never author compact `workflow.json`
 - forbidden writes: source, tests, requirements, plan/tasks, implementation or
   Review records, production/protected external systems; safe reversible

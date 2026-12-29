@@ -716,11 +716,16 @@ def test_context_refresh_retains_exact_implementation_restraint_once(
         run = _run_powershell_update
 
     _seed_repo(tmp_path)
-    relative = Path("command-partials/common/implementation-restraint.md")
-    fragment = tmp_path / ".specify" / "templates" / relative
-    fragment.parent.mkdir(parents=True)
-    shutil.copyfile(REPO_ROOT / "templates" / relative, fragment)
-    restraint = fragment.read_text(encoding="utf-8").strip()
+    fragments = {}
+    for name, heading in (
+        ("implementation-restraint.md", "## Keep Implementation Proportional"),
+        ("user-facing-conclusion.md", "## User-Facing Conclusion"),
+    ):
+        relative = Path("command-partials/common") / name
+        fragment = tmp_path / ".specify" / "templates" / relative
+        fragment.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(REPO_ROOT / "templates" / relative, fragment)
+        fragments[heading] = fragment.read_text(encoding="utf-8").strip()
     context = tmp_path / filename
     user_note = "# Local rules\n\nKeep this project note.\n\n"
     context.write_text(
@@ -735,5 +740,6 @@ def test_context_refresh_retains_exact_implementation_restraint_once(
         assert "Old guidance" not in content
         assert content.count(BLOCK_START) == content.count(BLOCK_END) == 1
         managed = content.split(BLOCK_START, 1)[1].split(BLOCK_END, 1)[0]
-        assert restraint in managed
-        assert managed.count("## Keep Implementation Proportional") == 1
+        for heading, fragment in fragments.items():
+            assert fragment in managed
+            assert managed.count(heading) == 1

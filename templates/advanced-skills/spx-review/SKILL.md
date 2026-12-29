@@ -264,6 +264,7 @@ receipt. Apply the gate in
 `references/project-cognition.md` before any clean claim; then run
 `{{specify-subcmd:specify-runtime review closeout --feature-dir <feature-dir> --expected-revision <revision> --format json}}`.
 Execute only the successful response's revision-bound workflow completion argv.
+Use Review closeout's `data.final_conclusion` when provided as the verified basis for the final user-facing conclusion, including current scope, evidence, waived/unverified work and blocked-gate reasons. Reconcile the actual result of the returned completion argv; system Review approval is never human Accept.
 Recommend `$spx-accept` and stop; do not run human acceptance inline. Never
 claim completion from worker reports, stale evidence, unconfirmed skipped required
 scenarios, or unresolved blocking findings.
