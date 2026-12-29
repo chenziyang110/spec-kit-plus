@@ -167,6 +167,9 @@ def built_unified_runtime(tmp_path_factory: pytest.TempPathFactory) -> Path:
     suffix = ".exe" if os.name == "nt" else ""
     binary = tmp_path_factory.mktemp("unified-runtime") / f"specify-runtime{suffix}"
     env = os.environ.copy()
+    # Tests exercise the release/source-fallback configuration, not the
+    # runner's incidental native C/linker environment.
+    env["CGO_ENABLED"] = "0"
     env.setdefault("GOCACHE", str(PROJECT_ROOT / ".codex-gocache-pytest"))
     env.setdefault("GOTMPDIR", str(PROJECT_ROOT / ".codex-tmp"))
     Path(env["GOCACHE"]).mkdir(parents=True, exist_ok=True)
@@ -179,6 +182,24 @@ def built_unified_runtime(tmp_path_factory: pytest.TempPathFactory) -> Path:
         text=True,
         env=env,
     )
+    smoke = subprocess.run(
+        [str(binary), "version", "--format", "json"],
+        cwd=binary.parent, capture_output=True, text=True,
+        encoding="utf-8", errors="replace", timeout=30, check=False,
+    )
+    # Distinguish a binary that never started/was killed from a native-hook
+    # contract failure. Raw child output need not be copied into the log.
+    diagnostic = (
+        f"runtime version smoke exited {smoke.returncode} "
+        f"(stdout={len(smoke.stdout)} chars, stderr={len(smoke.stderr)} chars)"
+    )
+    assert smoke.returncode == 0, diagnostic
+    try:
+        identity = json.loads(smoke.stdout)
+    except ValueError:
+        pytest.fail(diagnostic + "; invalid version JSON")
+    assert isinstance(identity, dict) and identity.get("status") == "ok", diagnostic
+    assert identity.get("data", {}).get("protocol_version") == "specify-runtime.v1", diagnostic
     return binary
 
 

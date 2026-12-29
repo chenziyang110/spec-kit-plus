@@ -105,7 +105,7 @@ func runReview(args []string, stdout io.Writer) int {
 	default:
 		env = NewEnvelope("usage-error", fmt.Sprintf("unknown review subcommand %q", args[0]))
 	}
-	return writeEnvelope(stdout, env)
+	return writeProjectOwnedEnvelope(stdout, env, service.projectRoot, "review", "accept", "workflow")
 }
 
 func runAccept(args []string, stdout io.Writer) int {
@@ -137,12 +137,12 @@ func runAccept(args []string, stdout io.Writer) int {
 		if !ok {
 			root, feature, featureEnv, featureOK := service.resolveFeature(optionValue(args, "--feature-dir", ""))
 			if !featureOK {
-				return writeEnvelope(stdout, featureEnv)
+				return writeProjectOwnedEnvelope(stdout, featureEnv, service.projectRoot, "review", "accept", "workflow")
 			}
 			workflow := NewWorkflowService(root).Show(WorkflowShowRequest{FeatureDir: feature.rel})
 			revision, revisionOK := jsonInteger(workflow.Data["revision"])
 			if workflow.Status != "ok" || !revisionOK {
-				return writeEnvelope(stdout, workflow)
+				return writeProjectOwnedEnvelope(stdout, workflow, service.projectRoot, "review", "accept", "workflow")
 			}
 			expected = revision
 		}
@@ -150,7 +150,7 @@ func runAccept(args []string, stdout io.Writer) int {
 	default:
 		env = NewEnvelope("usage-error", fmt.Sprintf("unknown accept subcommand %q", args[0]))
 	}
-	return writeEnvelope(stdout, env)
+	return writeProjectOwnedEnvelope(stdout, env, service.projectRoot, "review", "accept", "workflow")
 }
 
 type reviewAcceptService struct {

@@ -371,15 +371,22 @@ def test_descriptor_closes_when_fstat_fails(tmp_path, monkeypatch, operation):
     path = tmp_path / "state"
     path.write_bytes(b"old")
     original_fstat = os.fstat
+    target = path.stat()
     descriptors = []
 
     def fail(fd):
+        metadata = original_fstat(fd)
+        if not os.path.samestat(metadata, target):
+            return metadata
         descriptors.append(fd)
         raise OSError("controlled fstat failure")
 
-    monkeypatch.setattr(atomic_io.os, "fstat", fail)
-    with pytest.raises(OSError, match="fstat"):
-        operate(path, operation)
+    # Do not fault pytest's own capture/xdist file descriptors. Keep the
+    # failure on the target alone and verify closure after unpatching.
+    with monkeypatch.context() as patch:
+        patch.setattr(atomic_io.os, "fstat", fail)
+        with pytest.raises(OSError, match="controlled fstat failure"):
+            operate(path, operation)
     assert len(descriptors) == 1
     with pytest.raises(OSError):
         original_fstat(descriptors[0])

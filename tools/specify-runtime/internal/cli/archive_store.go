@@ -18,6 +18,7 @@ func archiveIncompatibleStoreCommand(args []string, stdout io.Writer, stderr io.
 	fs.SetOutput(stderr)
 	expectedSHA256 := fs.String("expected-sha256", "", "Expected SHA-256 of project-cognition.db")
 	inspect := fs.Bool("inspect", false, "Inspect the exact database and return guarded archive argv without changing files")
+	projectRoot := fs.String("project-root", "", "Exact project root (defaults to current project)")
 	format := fs.String("format", "json", "Output format: json")
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -25,6 +26,42 @@ func archiveIncompatibleStoreCommand(args []string, stdout io.Writer, stderr io.
 	if *format != "json" {
 		return writeCompactErrorJSON(stdout, fmt.Errorf("archive-incompatible-store supports only --format json"))
 	}
+	callerRoot := paths.Root
+	if flagWasSet(fs, "project-root") {
+		root := strings.TrimSpace(*projectRoot)
+		if root == "" {
+			return writeCompactErrorJSON(stdout, fmt.Errorf("--project-root must not be empty"))
+		}
+		info, err := os.Stat(root)
+		if err != nil || !info.IsDir() {
+			return writeCompactErrorJSON(stdout, fmt.Errorf("--project-root must name an existing directory: %s", root))
+		}
+		paths, err = rt.ResolvePaths(root)
+		if err != nil {
+			return writeCompactErrorJSON(stdout, fmt.Errorf("resolve --project-root: %w", err))
+		}
+		resolvedInfo, err := os.Stat(paths.Root)
+		if err != nil || !os.SameFile(info, resolvedInfo) {
+			return writeCompactErrorJSON(stdout, fmt.Errorf("--project-root must name the project root, not an ancestor-discovered project: %s", root))
+		}
+	}
+	// Pin the actual directory as well as the database digest. A selected
+	// project may be reached via an alias; the returned guarded argv must not
+	// follow that alias to a different project if it is later redirected.
+	canonicalRoot, err := filepath.EvalSymlinks(paths.Root)
+	if err != nil {
+		return writeCompactErrorJSON(stdout, fmt.Errorf("resolve archive project directory: %w", err))
+	}
+	canonicalPaths, err := rt.ResolvePaths(canonicalRoot)
+	if err != nil {
+		return writeCompactErrorJSON(stdout, err)
+	}
+	rootInfo, rootErr := os.Stat(canonicalRoot)
+	resolvedInfo, resolvedErr := os.Stat(canonicalPaths.Root)
+	if rootErr != nil || resolvedErr != nil || !os.SameFile(rootInfo, resolvedInfo) {
+		return writeCompactErrorJSON(stdout, fmt.Errorf("archive project root changed during validation"))
+	}
+	paths = canonicalPaths
 	expected := strings.ToLower(strings.TrimSpace(*expectedSHA256))
 	if !*inspect {
 		decoded, err := hex.DecodeString(expected)
@@ -62,7 +99,7 @@ func archiveIncompatibleStoreCommand(args []string, stdout io.Writer, stderr io.
 			"path":   ".specify/project-cognition/project-cognition.db",
 			"sha256": actual,
 			"archive_argv": []string{
-				"specify-runtime", "cognition", "archive-incompatible-store", "--expected-sha256", actual, "--format", "json",
+				"specify-runtime", "cognition", "archive-incompatible-store", "--expected-sha256", actual, "--project-root", paths.Root, "--format", "json",
 			},
 		})
 	}
@@ -125,6 +162,15 @@ func archiveIncompatibleStoreCommand(args []string, stdout io.Writer, stderr io.
 		"next_argv": []string{
 			"specify-runtime", "cognition", "scan-prepare", "--format", "json",
 		},
+	}
+	// scan-prepare does not accept --project-root. Do not return a command
+	// that would prepare a scan of the caller's different project.
+	callerInfo, callerErr := os.Stat(callerRoot)
+	targetInfo, targetErr := os.Stat(paths.Root)
+	if callerErr != nil || targetErr != nil || !os.SameFile(callerInfo, targetInfo) {
+		payload["next_argv"] = []string{}
+		payload["next_working_directory"] = paths.Root
+		payload["next_instruction"] = "Change to this project root, then run sp-map-scan followed by sp-map-build with its fixed runtime."
 	}
 	if statusArchivePath != "" {
 		relativeStatus, _ := filepath.Rel(paths.Root, statusArchivePath)

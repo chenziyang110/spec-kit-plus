@@ -311,8 +311,13 @@ project/config/resource/tool dependency closure in `source_files`, including
 any captured source manifest. An AGENTS-only declaration is not a build-input
 closure. Never hide executable script bodies in environment variables; secrets
 alone use environment bindings. A changed bound script requires replan or fresh
-verification. Public paths and ordinary shell preferences are not secrets;
-sensitive errors identify only a JSON pointer and rule, never the rejected value.
+verification. Public paths and ordinary shell preferences are not secrets.
+A canonical path explicitly declared in `source_files`, `source_writes` or a
+file/report check can be used as a complete direct data argument, resolved from
+the action cwd. This never exempts shell expressions, credential-shaped values
+or private project policy matches. Use protected external bindings for
+machine-private configuration; sensitive errors identify only a JSON pointer
+and rule, never the rejected value.
 
 When products overwrite shared staging or verification paths, use one DoSession
 per product. Keep deliverables and durable checks at product-specific paths;

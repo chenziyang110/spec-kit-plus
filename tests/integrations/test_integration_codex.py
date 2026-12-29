@@ -117,7 +117,11 @@ def test_codex_install_inventory_tracks_core_skills_and_team_assets(tmp_path):
     integration = get_integration("codex")
     manifest = IntegrationManifest("codex", tmp_path)
 
-    integration.setup(tmp_path, manifest)
+    created = integration.setup(tmp_path, manifest)
+    skills_dir = integration.skills_dest(tmp_path, manifest)
+    assert integration._planned_skill_install_files("classic") == {
+        path.relative_to(skills_dir) for path in created if path.is_relative_to(skills_dir)
+    }
     install_codex_team_assets(tmp_path, manifest, integration_key="codex")
 
     expected_owned_paths = (
@@ -343,11 +347,11 @@ class TestCodexAutoPromote:
         result = runner.invoke(app, ["init", str(target), "--ai", "codex", "--no-git", "--ignore-agent-tools", "--script", "sh"])
 
         assert result.exit_code == 0, f"init --ai codex failed: {result.output}"
-        assert (target / ".codex" / "skills" / "sp-plan" / "SKILL.md").exists()
-        assert (target / ".codex" / "skills" / "sp-teams" / "SKILL.md").exists()
-        assert not (target / ".codex" / "skills" / "spec-kit-workflow-routing").exists()
-        assert (target / ".codex" / "skills" / "spec-kit-project-cognition-gate" / "SKILL.md").exists()
-        assert not (target / ".codex" / "skills" / "spec-kit-project-map-gate").exists()
+        assert (target / ".agents" / "skills" / "sp-plan" / "SKILL.md").exists()
+        assert (target / ".agents" / "skills" / "sp-teams" / "SKILL.md").exists()
+        assert not (target / ".agents" / "skills" / "spec-kit-workflow-routing").exists()
+        assert (target / ".agents" / "skills" / "spec-kit-project-cognition-gate" / "SKILL.md").exists()
+        assert not (target / ".agents" / "skills" / "spec-kit-project-map-gate").exists()
         assert (target / ".specify" / "teams" / "runtime.json").exists()
         assert (target / ".specify" / "templates" / "project-handbook-template.md").exists()
         assert (target / ".specify" / "project-cognition").is_dir()
@@ -370,7 +374,7 @@ class TestCodexAutoPromote:
 
         _assert_compact_managed_context((target / "AGENTS.md").read_text(encoding="utf-8"))
         _assert_stable_subagent_contract(
-            (target / ".codex" / "skills" / "subagent-driven-development" / "SKILL.md").read_text(
+            (target / ".agents" / "skills" / "subagent-driven-development" / "SKILL.md").read_text(
                 encoding="utf-8"
             )
         )
@@ -388,7 +392,7 @@ class TestCodexAutoPromote:
 
         assert result.exit_code == 0, f"init --ai codex failed: {result.output}"
 
-        skill_path = target / ".codex" / "skills" / "sp-ask" / "SKILL.md"
+        skill_path = target / ".agents" / "skills" / "sp-ask" / "SKILL.md"
         template_path = target / ".specify" / "templates" / "commands" / "ask.md"
         partial_path = target / ".specify" / "templates" / "command-partials" / "ask" / "shell.md"
         assert skill_path.exists()
@@ -447,7 +451,7 @@ class TestCodexAutoPromote:
 
         assert result.exit_code == 0, f"init --ai codex failed: {result.output}"
 
-        skill_path = target / ".codex" / "skills" / "sp-design" / "SKILL.md"
+        skill_path = target / ".agents" / "skills" / "sp-design" / "SKILL.md"
         template_path = target / ".specify" / "templates" / "commands" / "design.md"
         partial_path = target / ".specify" / "templates" / "command-partials" / "design" / "shell.md"
         assert skill_path.exists()
@@ -479,7 +483,7 @@ class TestCodexAutoPromote:
         assert result.exit_code == 0, f"init --ai codex failed: {result.output}"
 
         generated_skill = _read_skill_with_references(
-            target / ".codex" / "skills" / "sp-debug" / "SKILL.md"
+            target / ".agents" / "skills" / "sp-debug" / "SKILL.md"
         )
         generated_command_template = (
             target / ".specify" / "templates" / "commands" / "debug.md"
@@ -730,7 +734,7 @@ class TestCodexAutoPromote:
         assert result.exit_code == 0, f"init --ai codex failed: {result.output}"
 
         skill_content = _read_skill_with_references(
-            target / ".codex" / "skills" / "sp-discussion" / "SKILL.md"
+            target / ".agents" / "skills" / "sp-discussion" / "SKILL.md"
         )
         command_template = (target / ".specify" / "templates" / "commands" / "discussion.md").read_text(
             encoding="utf-8"
@@ -918,7 +922,7 @@ def test_codex_generated_sp_implement_teams_skill_exists_and_is_codex_only(tmp_p
 
     assert result.exit_code == 0, f"init --ai codex failed: {result.output}"
 
-    skill_path = target / ".codex" / "skills" / "sp-implement-teams" / "SKILL.md"
+    skill_path = target / ".agents" / "skills" / "sp-implement-teams" / "SKILL.md"
     assert skill_path.exists()
 
     content = _read_skill_with_references(skill_path)
@@ -995,7 +999,7 @@ def test_codex_generated_passive_subagent_skills_include_stable_dispatch_contrac
 
     assert result.exit_code == 0, f"init --ai codex failed: {result.output}"
 
-    skills_dir = target / ".codex" / "skills"
+    skills_dir = target / ".agents" / "skills"
     subagent = (skills_dir / "subagent-driven-development" / "SKILL.md").read_text(encoding="utf-8").lower()
     parallel = (skills_dir / "dispatching-parallel-agents" / "SKILL.md").read_text(encoding="utf-8").lower()
 
@@ -1041,7 +1045,8 @@ def test_codex_generated_classic_skills_require_explicit_invocation(
 
     assert result.exit_code == 0, result.output
 
-    skill_files = sorted((target / ".codex" / "skills").glob("sp-*/SKILL.md"))
+    assert not (target / ".codex" / "skills").exists()
+    skill_files = sorted((target / ".agents" / "skills").glob("sp-*/SKILL.md"))
     assert skill_files
 
     for skill_file in skill_files:
@@ -1067,13 +1072,13 @@ def test_codex_generated_skills_render_launcher_backed_runtime_commands(tmp_path
 
     assert result.exit_code == 0, f"init --ai codex failed: {result.output}"
 
-    constitution_content = (target / ".codex" / "skills" / "sp-constitution" / "SKILL.md").read_text(encoding="utf-8")
+    constitution_content = (target / ".agents" / "skills" / "sp-constitution" / "SKILL.md").read_text(encoding="utf-8")
     constitution_normalized = " ".join(constitution_content.split())
     implement_content = _read_skill_with_references(
-        target / ".codex" / "skills" / "sp-implement" / "SKILL.md"
+        target / ".agents" / "skills" / "sp-implement" / "SKILL.md"
     )
     quick_content = _read_skill_with_references(
-        target / ".codex" / "skills" / "sp-quick" / "SKILL.md"
+        target / ".agents" / "skills" / "sp-quick" / "SKILL.md"
     )
 
     assert "learning start --command constitution --format json" in constitution_content
@@ -1144,7 +1149,7 @@ def test_codex_generated_sp_implement_includes_native_spawn_agent_routing(tmp_pa
 
     assert result.exit_code == 0, f"init --ai codex failed: {result.output}"
 
-    skill_path = target / ".codex" / "skills" / "sp-implement" / "SKILL.md"
+    skill_path = target / ".agents" / "skills" / "sp-implement" / "SKILL.md"
     raw_content = skill_path.read_text(encoding="utf-8")
     content = _read_skill_with_references(skill_path)
     leader_gate_idx = raw_content.find("## Codex Leader Gate")
@@ -1231,7 +1236,7 @@ def test_codex_generated_shared_workflow_skills_include_native_spawn_agent_guida
 
     assert result.exit_code == 0, f"init --ai codex failed: {result.output}"
 
-    skills_dir = target / ".codex" / "skills"
+    skills_dir = target / ".agents" / "skills"
     for skill_name in ("sp-specify",):
         skill_content = _read_skill_with_references(skills_dir / skill_name / "SKILL.md")
         content = skill_content.lower()
@@ -1384,7 +1389,7 @@ def test_codex_question_driven_skills_prefer_request_user_input_with_fallback(tm
     assert result.exit_code == 0, f"init --ai codex failed: {result.output}"
 
     for skill_name in ("sp-specify", "sp-checklist", "sp-quick"):
-        content = (target / ".codex" / "skills" / skill_name / "SKILL.md").read_text(encoding="utf-8")
+        content = (target / ".agents" / "skills" / skill_name / "SKILL.md").read_text(encoding="utf-8")
         lower = content.lower()
         assert "request_user_input" in content
         assert "if the current codex runtime exposes it" in lower
@@ -1401,7 +1406,7 @@ def test_codex_question_driven_skills_prefer_request_user_input_with_fallback(tm
         assert "fall back immediately" in lower or "fall back to the" in lower
 
     quick_content = _read_skill_with_references(
-        target / ".codex" / "skills" / "sp-quick" / "SKILL.md"
+        target / ".agents" / "skills" / "sp-quick" / "SKILL.md"
     ).lower()
     assert "--discuss" in quick_content
     assert "multiple unfinished quick tasks exist" in quick_content
@@ -1452,10 +1457,10 @@ def test_codex_generated_skills_preserve_agent_required_marker_lines(tmp_path):
     assert result.exit_code == 0, result.output
 
     for skill_name in ("sp-quick", "sp-map-scan", "sp-map-build", "sp-implement", "sp-specify", "sp-prd-scan", "sp-plan", "sp-tasks", "sp-debug"):
-        content = (target / ".codex" / "skills" / skill_name / "SKILL.md").read_text(encoding="utf-8")
+        content = (target / ".agents" / "skills" / skill_name / "SKILL.md").read_text(encoding="utf-8")
         assert "[agent]" in content.lower()
 
-    fast_content = (target / ".codex" / "skills" / "sp-fast" / "SKILL.md").read_text(encoding="utf-8").lower()
+    fast_content = (target / ".agents" / "skills" / "sp-fast" / "SKILL.md").read_text(encoding="utf-8").lower()
     assert "[agent]" in fast_content
     assert "leader-direct" in fast_content
 
@@ -1474,7 +1479,7 @@ def test_codex_generated_plan_tasks_implement_skills_preserve_boundary_guardrail
 
     assert result.exit_code == 0, f"init --ai codex failed: {result.output}"
 
-    skills_dir = target / ".codex" / "skills"
+    skills_dir = target / ".agents" / "skills"
 
     plan_content = _read_skill_with_references(skills_dir / "sp-plan" / "SKILL.md")
     assert "spec-contract.json" in plan_content
@@ -1559,10 +1564,10 @@ def test_codex_generated_sp_map_scan_build_include_native_mapping_guidance(tmp_p
 
     assert result.exit_code == 0, f"init --ai codex failed: {result.output}"
 
-    scan_content = (target / ".codex" / "skills" / "sp-map-scan" / "SKILL.md").read_text(encoding="utf-8").lower()
-    build_content = (target / ".codex" / "skills" / "sp-map-build" / "SKILL.md").read_text(encoding="utf-8").lower()
-    update_content = (target / ".codex" / "skills" / "sp-map-update" / "SKILL.md").read_text(encoding="utf-8").lower()
-    assert not (target / ".codex" / "skills" / "sp-map-codebase" / "SKILL.md").exists()
+    scan_content = (target / ".agents" / "skills" / "sp-map-scan" / "SKILL.md").read_text(encoding="utf-8").lower()
+    build_content = (target / ".agents" / "skills" / "sp-map-build" / "SKILL.md").read_text(encoding="utf-8").lower()
+    update_content = (target / ".agents" / "skills" / "sp-map-update" / "SKILL.md").read_text(encoding="utf-8").lower()
+    assert not (target / ".agents" / "skills" / "sp-map-codebase" / "SKILL.md").exists()
 
     assert ".specify/project-cognition/" in scan_content
     assert ".specify/project-cognition/evidence/" in scan_content
@@ -1655,7 +1660,7 @@ def test_codex_generated_sp_debug_includes_leader_led_native_investigation_guida
 
     assert result.exit_code == 0, f"init --ai codex failed: {result.output}"
 
-    skill_path = target / ".codex" / "skills" / "sp-debug" / "SKILL.md"
+    skill_path = target / ".agents" / "skills" / "sp-debug" / "SKILL.md"
     content = _read_skill_with_references(skill_path).lower()
 
     assert "learning start --command debug" in content
@@ -1764,7 +1769,7 @@ def test_codex_generated_sp_specify_uses_simplified_flow_wording(tmp_path):
     assert result.exit_code == 0, f"init --ai codex failed: {result.output}"
 
     content = _read_skill_with_references(
-        target / ".codex" / "skills" / "sp-specify" / "SKILL.md"
+        target / ".agents" / "skills" / "sp-specify" / "SKILL.md"
     )
     lowered = content.lower()
 
@@ -1830,7 +1835,7 @@ def test_codex_debug_skill_prefers_request_user_input_with_fallback(tmp_path):
     assert result.exit_code == 0, f"init --ai codex failed: {result.output}"
 
     content = _read_skill_with_references(
-        target / ".codex" / "skills" / "sp-debug" / "SKILL.md"
+        target / ".agents" / "skills" / "sp-debug" / "SKILL.md"
     ).lower()
     assert "request_user_input" in content
     assert "native structured question tool" in content
@@ -1864,7 +1869,7 @@ def test_codex_generated_sp_fast_stays_inline_and_lightweight(tmp_path):
 
     assert result.exit_code == 0, f"init --ai codex failed: {result.output}"
 
-    skill_path = target / ".codex" / "skills" / "sp-fast" / "SKILL.md"
+    skill_path = target / ".agents" / "skills" / "sp-fast" / "SKILL.md"
     content = _read_skill_with_references(skill_path).lower()
 
     assert "scope gate" in content
@@ -1920,7 +1925,7 @@ def test_codex_generated_sp_quick_supports_lightweight_tracked_execution(tmp_pat
 
     assert result.exit_code == 0, f"init --ai codex failed: {result.output}"
 
-    skill_path = target / ".codex" / "skills" / "sp-quick" / "SKILL.md"
+    skill_path = target / ".agents" / "skills" / "sp-quick" / "SKILL.md"
     content = _read_skill_with_references(skill_path).lower()
 
     assert ".planning/quick/" in content

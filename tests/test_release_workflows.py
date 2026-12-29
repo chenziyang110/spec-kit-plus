@@ -333,3 +333,44 @@ def test_public_runtime_release_helper_is_covered() -> None:
     assert "SHA256SUMS" in helper
     assert '"release",' in helper and '"upload",' in helper
     assert "ALLOWED_BINARY_ASSETS" in tests
+
+
+def test_public_runtime_publishers_require_native_critical_regressions():
+    import yaml
+
+    workflows = ROOT / ".github" / "workflows"
+    gate = yaml.safe_load((workflows / "release-critical-regressions.yml").read_text(encoding="utf-8"))
+    smoke = gate["jobs"]["smoke"]
+    assert set(smoke["strategy"]["matrix"]["os"]) == {
+        "ubuntu-latest", "windows-latest", "macos-latest",
+    }
+    assert smoke["env"]["CGO_ENABLED"] == "0"
+    steps = smoke["steps"]
+    assert gate["jobs"]["resolve"]["steps"][0]["with"]["ref"] == "${{ inputs.source_ref }}"
+    assert smoke["needs"] == "resolve"
+    assert steps[0]["with"]["ref"] == "${{ needs.resolve.outputs.revision }}"
+    commands = "\n".join(step.get("run", "") for step in steps)
+    for contract in (
+        "TestAdmissionDoesNotQueue", "TestProactive", "TestLegacyGreenfieldExactDebtReplay",
+        "TestCloseoutBaselineRecoveryArgv", "TestLegacyCommittedGreenfieldWithoutNativeProof",
+        "TestSourceEvidenceProjectRootAlias", "TestDoPrepareDeclaredFileArguments",
+        "tests/codex_team/test_notify_hook_init.py",
+        "test_real_init_installs_do_and_shared_playbook_schemas",
+        "test_real_init_additive_profiles_preserve_do_edits_and_local_methods",
+        "test_advanced_upgrade_prunes_only_unmodified_retired_spx_files",
+        "test_native_do_finish_hook_rejects_unfinished_then_allows_completed_operation",
+    ):
+        assert contract in commands
+    for filename, job, ref in (
+        ("release.yml", "release", "${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}"),
+        ("release-specify-runtime.yml", "build-and-upload", "${{ github.event.release.tag_name }}"),
+    ):
+        flow = yaml.safe_load((workflows / filename).read_text(encoding="utf-8"))
+        assert flow["jobs"]["critical-regressions"]["with"]["source_ref"] == ref
+        assert flow["jobs"]["critical-regressions"]["uses"] == "./.github/workflows/release-critical-regressions.yml"
+        assert flow["jobs"][job]["needs"] == "critical-regressions"
+        assert any(
+            step.get("env", {}).get("TESTED_REVISION") == "${{ needs.critical-regressions.outputs.source_revision }}"
+            and step.get("run") == 'test "$(git rev-parse HEAD)" = "$TESTED_REVISION"'
+            for step in flow["jobs"][job]["steps"]
+        )

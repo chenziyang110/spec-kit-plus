@@ -7212,10 +7212,10 @@ def init(
                 except ValueError:
                     preserve_team_config = True
                 else:
-                    managed = (
-                        previous_manifest is not None
-                        and relative in previous_manifest.files
-                        and relative not in previous_manifest.check_modified()
+                    from .codex_team.installer import is_managed_team_config
+
+                    managed = is_managed_team_config(
+                        project_path, previous_manifest, relative
                     )
                     notify = existing_config.get("notify")
                     preserve_team_config = (codex_config.exists() and not managed) or (

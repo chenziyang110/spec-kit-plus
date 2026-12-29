@@ -32,7 +32,7 @@ def _init_codex_project(tmp_path: Path) -> Path:
 
 
 def _read_sp_implement(project: Path) -> str:
-    return read_skill_with_references(project / ".codex" / "skills" / "sp-implement" / "SKILL.md")
+    return read_skill_with_references(project / ".agents" / "skills" / "sp-implement" / "SKILL.md")
 
 
 def test_codex_guidance_calls_out_routing_choices(tmp_path: Path) -> None:

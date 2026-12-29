@@ -4,9 +4,9 @@ import json
 import os
 import subprocess
 import sys
-import time
 import tomllib
 from pathlib import Path
+from types import SimpleNamespace
 
 from typer.testing import CliRunner
 
@@ -990,10 +990,12 @@ class TestGeminiIntegration:
             lambda _project_root, _args: [["launcher-one"], ["launcher-two"]],
         )
         observed_timeouts = []
+        now = [0.0]
+        monkeypatch.setattr(module, "time", SimpleNamespace(monotonic=lambda: now[0]))
 
         def fake_run(command, **kwargs):
             observed_timeouts.append(kwargs["timeout"])
-            time.sleep(0.02)
+            now[0] += 0.02
             return subprocess.CompletedProcess(command, 1, stdout="", stderr="")
 
         monkeypatch.setattr(module.subprocess, "run", fake_run)

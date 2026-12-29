@@ -32,8 +32,8 @@ def test_codex_init_generates_team_assets(tmp_path):
         os.chdir(old_cwd)
 
     assert result.exit_code == 0, result.output
-    assert (project / ".codex" / "skills" / "sp-teams" / "SKILL.md").exists()
-    assert (project / ".codex" / "skills" / "sp-implement-teams" / "SKILL.md").exists()
+    assert (project / ".agents" / "skills" / "sp-teams" / "SKILL.md").exists()
+    assert (project / ".agents" / "skills" / "sp-implement-teams" / "SKILL.md").exists()
     assert (project / ".specify" / "teams" / "runtime.json").exists()
     assert (project / ".specify" / "teams" / "README.md").exists()
 

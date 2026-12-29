@@ -524,6 +524,17 @@ func coverageProjectFile(root, relative string) (string, error) {
 	if relative == "" || filepath.IsAbs(relative) || filepath.VolumeName(relative) != "" {
 		return "", fmt.Errorf("source evidence path must be project-relative")
 	}
+	// Compare the actual target with the actual project root. macOS paths
+	// under /var and Windows project directory junctions can name the same
+	// directory without having the same lexical prefix.
+	root, err := filepath.Abs(root)
+	if err != nil {
+		return "", err
+	}
+	root, err = filepath.EvalSymlinks(root)
+	if err != nil {
+		return "", err
+	}
 	resolved, err := filepath.EvalSymlinks(filepath.Join(root, filepath.FromSlash(relative)))
 	if err != nil {
 		return "", err

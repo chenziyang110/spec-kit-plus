@@ -341,6 +341,39 @@ def test_capability_discovery_refuses_before_running_asset_check(guard, tmp_path
     assert not marker.exists()
 
 
+@pytest.mark.parametrize("stage", ["api ensure", "assets check"])
+def test_pinned_runtime_invalid_output_reports_stage_and_exit_without_private_data(guard, tmp_path, stage):
+    runtime = tmp_path / "runtime.py"
+    discovery = {"status": "ok", "data": {"requested": ["assets.check"], "present": ["assets.check"], "missing": []}}
+    runtime.write_text(
+        "import sys\n"
+        +"if sys.argv[1:3] == ['api','ensure'] and "+repr(stage == "assets check")+":\n"
+        +" print("+repr(json.dumps(discovery))+");sys.exit(0)\n"
+        +"print('private diagnostic')\n"
+        +"print('private stderr', file=sys.stderr)\n"
+        +"sys.exit(9)\n",
+        encoding="utf-8",
+    )
+    config = tmp_path / ".specify/config.json"
+    config.parent.mkdir()
+    config.write_text(json.dumps({"runtime_launcher": {"argv": [sys.executable, str(runtime)]}}), encoding="utf-8")
+    result = guard.check_paths(tmp_path, ["docs/guide.md"], path_only=True)
+    assert result["status"] == "unavailable"
+    assert stage in result["message"] and "exit code 9" in result["message"]
+    assert "private" not in result["message"]
+
+
+def test_pinned_runtime_launch_error_is_diagnostic_but_redacted(guard, tmp_path, monkeypatch):
+    monkeypatch.setattr(guard, "_runtime_argv", lambda _: ["pinned"])
+    def fail(*args, **kwargs):
+        raise FileNotFoundError(2, "private path", "other private path")
+    monkeypatch.setattr(guard.subprocess, "run", fail)
+    result = guard.check_paths(tmp_path, ["docs/guide.md"], path_only=True)
+    assert result["status"] == "unavailable"
+    assert "api ensure" in result["message"] and "OS error 2" in result["message"]
+    assert "private" not in result["message"]
+
+
 def test_git_environment_cannot_redirect_observation(guard, project, monkeypatch, tmp_path_factory):
     other = tmp_path_factory.mktemp("other-git-root")
     git(other, "init", "-q")

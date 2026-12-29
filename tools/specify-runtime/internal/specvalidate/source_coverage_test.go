@@ -3,7 +3,9 @@ package specvalidate
 import (
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -371,4 +373,49 @@ func TestSourceCoverageInheritanceRejectsOmittedAndReorderedRows(t *testing.T) {
 	if err := ValidateSourceCoverageInheritance(spec, spec); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// A macOS temporary root may be reached via /var rather than /private/var.
+// A caller-selected root alias is legitimate, but a nested alias must not
+// resolve outside that root.
+func TestSourceEvidenceProjectRootAlias(t *testing.T) {
+	root, outside := t.TempDir(), t.TempDir()
+	for _, dir := range []string{root, outside} {
+		if err := os.WriteFile(filepath.Join(dir, "evidence.txt"), []byte("fixture evidence"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	linkDir := func(link, target string) {
+		t.Helper()
+		if runtime.GOOS == "windows" {
+			if output, err := exec.Command("cmd.exe", "/c", "mklink", "/J", link, target).CombinedOutput(); err != nil {
+				t.Fatalf("create isolated directory junction: %v %s", err, output)
+			}
+		} else if err := os.Symlink(target, link); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Remove(link) })
+	}
+	alias := filepath.Join(t.TempDir(), "root-alias")
+	linkDir(alias, root)
+	linkDir(filepath.Join(root, "escape"), outside)
+	t.Run("selected project alias", func(t *testing.T) {
+		got, err := coverageProjectFile(alias, "evidence.txt")
+		if err != nil {
+			t.Fatal(err)
+		}
+		want, err := os.Stat(filepath.Join(root, "evidence.txt"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		info, err := os.Stat(got)
+		if err != nil || !os.SameFile(want, info) {
+			t.Fatalf("resolved wrong evidence: %s: %v", got, err)
+		}
+	})
+	t.Run("outside evidence still rejected", func(t *testing.T) {
+		if _, err := coverageProjectFile(alias, "escape/evidence.txt"); err == nil {
+			t.Fatal("resolved outside project")
+		}
+	})
 }

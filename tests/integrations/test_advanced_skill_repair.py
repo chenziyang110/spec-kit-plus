@@ -304,7 +304,7 @@ def test_real_repair_restores_missing_advanced_skill_after_additive_init(
     init(first)
     assert diagnose_project_runtime_compatibility(project) == []
     edited_skill_name = "sp-e2e" if first == "classic" else "spx-e2e"
-    edited_skill = project / ".codex/skills" / edited_skill_name / "SKILL.md"
+    edited_skill = project / ".agents/skills" / edited_skill_name / "SKILL.md"
     helper = project / ".specify/scripts/shared/e2e_scenarios.py"
     edited_skill_bytes = edited_skill.read_bytes() + b"\n<!-- user-owned note -->\n"
     edited_helper_bytes = helper.read_bytes() + b"\n# user-owned note\n"
@@ -316,7 +316,7 @@ def test_real_repair_restores_missing_advanced_skill_after_additive_init(
 
     assert diagnose_project_runtime_compatibility(project) == []
     missing_skill_name = "sp-e2e" if second == "classic" else "spx-e2e"
-    missing = project / ".codex/skills" / missing_skill_name / "SKILL.md"
+    missing = project / ".agents/skills" / missing_skill_name / "SKILL.md"
     installed_bytes = missing.read_bytes()
     manifests_before = {
         key: dict(IntegrationManifest.load(key, project).files)
@@ -345,7 +345,7 @@ def test_real_repair_restores_missing_advanced_skill_after_additive_init(
     assert core.files[helper_relative] == manifests_before["speckit"][helper_relative]
     assert core.check_modified() == [helper.relative_to(project).as_posix()]
     for name in ("sp-e2e", "spx-e2e"):
-        assert f".codex/skills/{name}/SKILL.md" in manifest.files
+        assert f".agents/skills/{name}/SKILL.md" in manifest.files
     metadata = json.loads((project / ".specify/integration.json").read_text("utf-8"))
     assert set(metadata["workflow_profiles"]) == {"classic", "advanced"}
     assert set(load_init_options(project)["installed_workflow_profiles"]) == {

@@ -13,6 +13,68 @@ import (
 	"github.com/chenziyang110/spec-kit-plus/tools/specify-runtime/internal/store"
 )
 
+// CloseoutBaselineError describes a prerequisite the incremental update
+// cannot consume. This is distinct from invalid caller input: the same
+// bounded input may be applicable once the baseline has been repaired.
+type CloseoutBaselineError struct {
+	CauseCode string
+	Action    string
+	Readiness string
+	Detail    string
+}
+
+func (err *CloseoutBaselineError) Error() string {
+	return fmt.Sprintf("project cognition closeout baseline blocked: %s: %s", err.Action, err.Detail)
+}
+
+// PreflightCloseoutBaseline is read-only admission for durable incremental
+// closeout. Unlike the low-level update command, a closeout must not enqueue
+// a new intent which can only produce a non-terminal rebuild audit. The
+// caller holds the update lock. Keep ordinary predecessor recovery and
+// status-latest repair in RunUpdate for baselines that can consume the input.
+func PreflightCloseoutBaseline(paths rt.Paths, input UpdateInput) error {
+	agreement, exists := runtimegate.CheckExisting(paths)
+	if !exists {
+		return &CloseoutBaselineError{CauseCode: "missing_baseline", Action: "run_map_scan_build", Readiness: rt.BlockedReadiness, Detail: "status.json and project-cognition.db are missing"}
+	}
+	if agreement.Status != "ok" {
+		autoRecoverable := agreement.CauseCode == runtimegate.CauseStatusLatestUpdateMismatch || agreement.CauseCode == runtimegate.CauseUpdateFinalizationPending
+		if autoRecoverable && agreement.DBLatestUpdateOutcome != ResultNeedsRebuild {
+			if agreement.DBBaselineKind != rt.BaselineKindGreenfieldEmpty {
+				return nil
+			}
+			effective, err := CloseoutEffectiveChangeScope(paths, input)
+			if err != nil {
+				return err
+			}
+			if len(effective) == 0 {
+				return nil
+			}
+		}
+		action := agreementAction(agreement)
+		if agreement.CauseCode == runtimegate.CauseGraphStoreIncompatible {
+			action = "inspect_incompatible_store"
+		}
+		return &CloseoutBaselineError{CauseCode: string(agreement.CauseCode), Action: action, Readiness: agreement.Readiness, Detail: strings.Join(agreement.Errors, "; ")}
+	}
+
+	// A valid empty greenfield graph is not an incremental baseline for first
+	// product code. Ignore-only and truly empty closeouts are still valid.
+	if agreement.DBBaselineKind == rt.BaselineKindGreenfieldEmpty {
+		effective, err := CloseoutEffectiveChangeScope(paths, input)
+		if err != nil {
+			return err
+		}
+		if len(effective) > 0 {
+			return &CloseoutBaselineError{CauseCode: GreenfieldBaselineHasProjectCodeReason, Action: "run_map_scan_build", Readiness: rt.NeedsRebuildReadiness, Detail: "first project code requires the full cognition baseline; an incremental update would only record needs_rebuild"}
+		}
+	}
+	if _, err := requireUpdateBaseline(paths); err != nil {
+		return &CloseoutBaselineError{CauseCode: "baseline_unavailable", Action: "run_map_scan_build", Readiness: agreement.Readiness, Detail: err.Error()}
+	}
+	return nil
+}
+
 // ValidateCloseoutPathChanges performs read-only admission against the current
 // graph, using the same boundary, ignore filters, coverage reconciliation and
 // storage constraints as RunUpdate. Hold the update lock when admitting a new

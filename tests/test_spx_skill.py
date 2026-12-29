@@ -1798,17 +1798,22 @@ def test_toml_command_integration_rebinds_cognition_recovery_as_valid_toml(
     assert str(binary) not in repaired_payload["prompt"]
 
 
-def test_advanced_upgrade_prunes_only_unmodified_retired_spx_files(tmp_path) -> None:
+@pytest.mark.parametrize("layout", ["native", "auto"])
+def test_advanced_upgrade_prunes_only_unmodified_retired_spx_files(tmp_path, layout) -> None:
     integration = get_integration("codex")
     project = tmp_path / "project"
     manifest = IntegrationManifest("codex", project)
-    integration.setup(
+    options = {"workflow_profile": "advanced", "skills_layout": layout}
+    created = integration.setup(
         project,
         manifest,
-        parsed_options={"workflow_profile": "advanced"},
+        parsed_options=options,
         script_type="sh",
     )
-    skills = integration.skills_dest(project)
+    skills = integration.skills_dest(project, manifest)
+    assert integration._planned_skill_install_files("advanced") == {
+        path.relative_to(skills) for path in created if path.is_relative_to(skills)
+    }
     retired = skills / "spx-plan" / "references" / "retired.md"
     customized = skills / "spx-plan" / "references" / "customized-retired.md"
     retired.write_text("managed old reference\n", encoding="utf-8")
@@ -1816,17 +1821,21 @@ def test_advanced_upgrade_prunes_only_unmodified_retired_spx_files(tmp_path) -> 
     manifest.record_existing(retired.relative_to(project))
     manifest.record_existing(customized.relative_to(project))
     customized.write_text("user-customized reference\n", encoding="utf-8")
+    custom = skills / "spx-plan" / "references" / "local.md"
+    custom.write_text("user-added reference\n", encoding="utf-8")
 
     integration.setup(
         project,
         manifest,
-        parsed_options={"workflow_profile": "advanced"},
+        parsed_options=options,
         script_type="sh",
     )
 
     assert not retired.exists()
     assert customized.read_text(encoding="utf-8") == "user-customized reference\n"
     assert customized.relative_to(project).as_posix() in manifest.files
+    assert custom.read_text(encoding="utf-8") == "user-added reference\n"
+    assert custom.relative_to(project).as_posix() not in manifest.files
 
 
 def test_advanced_surface_map_covers_classic_commands_and_declared_files() -> None:

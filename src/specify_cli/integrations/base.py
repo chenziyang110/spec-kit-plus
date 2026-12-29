@@ -2929,6 +2929,38 @@ class SkillsIntegration(IntegrationBase):
                 return shared
         return native
 
+    def _planned_skill_install_files(self, profile: str) -> set[Path]:
+        """Inventory the files an in-place profile refresh actually generates."""
+        files: set[Path] = set()
+        for template in self.list_command_templates():
+            command = template.stem
+            if profile != "classic" and command not in self.ADVANCED_CLASSIC_COMPANION_COMMANDS:
+                continue
+            name = "sp-teams" if command == "team" else f"sp-{command.replace('.', '-')}"
+            skill = Path(name)
+            files.update({skill / "SKILL.md", skill / "agents/openai.yaml"})
+            files.update(
+                skill / "references" / relative
+                for _, relative in self._command_reference_install_files(command)
+            )
+        templates = (
+            self.list_passive_skill_templates() if profile == "classic"
+            else self.list_advanced_skill_templates()
+        )
+        advanced_dir = self.shared_advanced_skills_dir() if profile == "advanced" else None
+        shared = sorted((advanced_dir / "_shared").glob("*.md")) if advanced_dir else []
+        files.update(Path("references") / path.name for path in shared)
+        for template in templates:
+            skill = Path(template.name)
+            files.add(skill / "SKILL.md")
+            support = (
+                self._passive_support_files(template) if profile == "classic"
+                else [path for path in template.rglob("*") if path.is_file() and path.name != "SKILL.md"]
+            )
+            files.update(skill / path.relative_to(template) for path in support)
+            files.update(skill / "references" / path.name for path in shared)
+        return files
+
     def prepare_skill_install(
         self,
         project_root: Path,
@@ -2979,11 +3011,13 @@ class SkillsIntegration(IntegrationBase):
             # same-named entries. Do not install a shadowed workflow.
             if self.reads_shared_project_skills and native != shared:
                 destinations.append(native if skills_dir == shared else shared)
+            planned_files = self._planned_skill_install_files(profile)
             for destination in destinations:
                 blocked = preflight_skill_install(
                     project_root, manifest, destination, names,
                     replacing_manifest=replacing_manifest,
                     optional_roots=optional_roots,
+                    planned_files=planned_files if destination == skills_dir else None,
                 )
                 skipped_passive.update(
                     (passive_roots[name], reason) for name, reason in blocked.items()
@@ -3395,6 +3429,21 @@ class SkillsIntegration(IntegrationBase):
             "  allow_implicit_invocation: false\n"
         )
 
+    def _command_reference_install_files(self, command_name: str) -> list[tuple[Path, Path]]:
+        """Return command reference sources and their relative install paths."""
+        references_dir = self.shared_command_references_dir()
+        if not references_dir:
+            return []
+        references_root = (references_dir / command_name).resolve()
+        sources = []
+        for source in self.list_command_reference_templates(command_name):
+            try:
+                relative = source.resolve().relative_to(references_root)
+            except ValueError:
+                relative = Path(source.name)
+            sources.append((source, relative))
+        return sources
+
     def _copy_command_reference_sidecars(
         self,
         *,
@@ -3408,23 +3457,9 @@ class SkillsIntegration(IntegrationBase):
         arg_placeholder: str,
     ) -> list[Path]:
         """Render command references into a skill's ``references/`` directory."""
-        reference_files = self.list_command_reference_templates(command_name)
-        if not reference_files:
-            return []
-
-        references_dir = self.shared_command_references_dir()
-        if not references_dir:
-            return []
-        references_root = (references_dir / command_name).resolve()
-        references_dest = destination_dir / "references"
-
         created: list[Path] = []
-        for src_file in reference_files:
-            try:
-                relative = src_file.resolve().relative_to(references_root)
-            except ValueError:
-                relative = Path(src_file.name)
-            dst_file = references_dest / relative
+        for src_file, relative in self._command_reference_install_files(command_name):
+            dst_file = destination_dir / "references" / relative
             rendered = self.render_command_reference_content(
                 src_file.read_text(encoding="utf-8"),
                 owner_template_raw=owner_template_raw,
@@ -3792,6 +3827,19 @@ class SkillsIntegration(IntegrationBase):
             )
         return restored
 
+    @staticmethod
+    def _passive_support_files(template_dir: Path) -> list[Path]:
+        pending = [template_dir]
+        files: list[Path] = []
+        while pending:
+            current = pending.pop()
+            for child in current.iterdir():
+                if child.is_dir():
+                    pending.append(child)
+                elif child.is_file() and child.name != "SKILL.md":
+                    files.append(child)
+        return sorted(files)
+
     def _copy_supporting_passive_files(
         self,
         *,
@@ -3805,19 +3853,7 @@ class SkillsIntegration(IntegrationBase):
     ) -> list[Path]:
         """Install support files, rendering Markdown template contracts when present."""
         created: list[Path] = []
-        pending = [template_dir]
-        files: list[Path] = []
-        while pending:
-            current = pending.pop()
-            for child in current.iterdir():
-                if child.is_dir():
-                    pending.append(child)
-                elif child.is_file():
-                    files.append(child)
-
-        for src_file in sorted(files):
-            if src_file.name == "SKILL.md":
-                continue
+        for src_file in self._passive_support_files(template_dir):
             relative = src_file.relative_to(template_dir)
             dst_file = destination_dir / relative
             if missing_only:

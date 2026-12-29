@@ -131,6 +131,9 @@ func pendingIntentForCommittedMutationReceipt(scopeDir string, receipt *mutation
 }
 
 func mutationCognitionRecoveryArgv(scopeDir, workflow string, changedPaths []string) []string {
+	if absolute, absoluteErr := filepath.Abs(scopeDir); absoluteErr == nil {
+		scopeDir = absolute
+	}
 	paths, err := rt.ResolvePaths(scopeDir)
 	if err == nil {
 		// A blocked receipt pins an exact intent even if its repair publication
@@ -148,44 +151,56 @@ func mutationCognitionRecoveryArgv(scopeDir, workflow string, changedPaths []str
 			return closeoutRecoveryArgv(paths, "inspect", intent.ID, "")
 		}
 		if agreement, exists := runtimegate.CheckExisting(paths); exists && agreement.CauseCode == runtimegate.CauseGraphStoreIncompatible {
-			return []string{"specify-runtime", "cognition", "archive-incompatible-store", "--inspect", "--format", "json"}
+			return []string{"specify-runtime", "cognition", "archive-incompatible-store", "--inspect", "--project-root", paths.Root, "--format", "json"}
 		}
 	}
 	canonical, canonicalErr := normalizeMutationWorkflowID(workflow)
 	if canonicalErr != nil {
 		canonical = workflow
 	}
-	// A completed Implement stage can recover its retained path accounting through
-	// the native result owner. Never use repository-wide dirty state as a
-	// substitute for an accepted workflow boundary.
-	if canonical == "sp-implement" && len(changedPaths) == 0 && err == nil {
-		changedPaths, _ = recordedImplementRecoveryPaths(paths.Root, scopeDir)
-		if len(changedPaths) == 0 {
-			return []string{"specify-runtime", "board", "show", "--project-root", paths.Root, "--format", "json"}
+	// Recover only canonical, retained native path accounting. Empty or
+	// incomplete accounting cannot create an executable explicit planner.
+	// Never substitute a repository-wide dirty set or placeholder path.
+	changedPaths = normalizedCloseoutPaths(changedPaths)
+	if len(changedPaths) == 0 && err == nil {
+		switch canonical {
+		case "sp-implement", "sp-quick", "sp-e2e":
+			changedPaths, _ = recordedMutationRecoveryPaths(paths.Root, scopeDir, canonical)
 		}
+	}
+	if len(changedPaths) == 0 || canonicalErr != nil || err != nil {
+		argv := []string{"specify-runtime", "board", "show"}
+		if err == nil {
+			argv = append(argv, "--project-root", paths.Root)
+		}
+		return append(argv, "--format", "json")
 	}
 	argv := []string{"specify-runtime", "cognition", "closeout-plan", "--workflow", canonical, "--scope-dir", scopeDir, "--scope-mode", "explicit"}
 	if err == nil {
 		argv = append(argv, "--project-root", paths.Root)
 	}
-	for _, path := range normalizedCloseoutPaths(changedPaths) {
+	for _, path := range changedPaths {
 		argv = append(argv, "--changed-path", path)
 	}
 	return append(argv, "--format", "json")
 }
 
 func recordedImplementRecoveryPaths(root, scopeDir string) ([]string, error) {
+	return recordedMutationRecoveryPaths(root, scopeDir, "sp-implement")
+}
+
+func recordedMutationRecoveryPaths(root, scopeDir, workflow string) ([]string, error) {
 	scope, err := filepath.Rel(root, scopeDir)
 	if err != nil {
 		return nil, err
 	}
 	scope = filepath.ToSlash(scope)
-	merge, err := closeout.CollectWorkerResults(root, "sp-implement", scope)
+	merge, err := closeout.CollectWorkerResults(root, workflow, scope)
 	if err != nil {
 		return nil, err
 	}
 	if merge == nil {
-		return nil, fmt.Errorf("native Implement retained path accounting is unavailable")
+		return nil, fmt.Errorf("native %s retained path accounting is unavailable", workflow)
 	}
 	// Use the exact same denominator as the planner, including retained edits
 	// from rejected/failed attempts. These paths are not write authorization.
@@ -216,10 +231,14 @@ func mutationCognitionRecoveryText(scopeDir, workflow string, changedPaths []str
 		return text
 	}
 	if len(argv) > 2 && argv[1] == "board" && argv[2] == "show" {
-		return strings.Join(quoted, " ") + "; identify or register the joined native Work task_ref implement:" + filepath.Base(scopeDir) + " and claim its confirmed exact product scope; complete native retained path accounting is unavailable for an automatic planner command. Begin a fresh joined binding and use its owned_delta for closeout-plan before convergence and apply."
+		text := strings.Join(quoted, " ") + "; exact workflow-owned changed paths are unavailable for an automatic planner command. "
+		if canonical, _ := normalizeMutationWorkflowID(workflow); canonical == "sp-implement" {
+			return text + "Identify or register the joined native Work task_ref implement:" + filepath.Base(scopeDir) + " and claim its confirmed exact product scope. Begin a fresh joined binding and use its owned_delta for closeout-plan before convergence and apply; do not repeat accepted tasks."
+		}
+		return text + "Inspect the existing native Work owner for " + workflow + " and reconcile its confirmed source changes and scope; begin/seal the corresponding exact source binding, then supply one --changed-path per owned path to closeout-plan (or resume the native workflow closeout for no-source-change work). Do not invent a path or repeat accepted work."
 	}
 	if len(argv) > 2 && argv[2] == "archive-incompatible-store" {
-		return strings.Join(quoted, " ") + ". Run from the project root to inspect the incompatible graph without mutation. Review the returned digest-bound archive_argv before archival, rebuild with the current runtime, and resume this workflow's exact closeout. Quick may use its explicit mark-dirty fallback with a sealed current source binding while graph repair remains outstanding."
+		return strings.Join(quoted, " ") + ". Inspect the exact project's incompatible graph without mutation. Review the returned project- and digest-bound archive_argv before archival, rebuild with the current runtime from the target project root, and resume this workflow's exact closeout. Quick may use its explicit mark-dirty fallback with a sealed current source binding while graph repair remains outstanding."
 	}
 	return strings.Join(quoted, " ") + "; consume exact inspect repair_argv/replay_argv; keep the workflow active until its own receipt allows close"
 }

@@ -165,3 +165,86 @@ func TestArchiveIncompatibleStoreInspectReturnsGuardedArgvWithoutMutation(t *tes
 		t.Fatalf("inspect changed database: %v", err)
 	}
 }
+
+func TestProactiveArchiveGuardedArgvTargetsExactProject(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	caller, target := filepath.Join(base, "caller"), filepath.Join(base, "目标 project")
+	database := []byte("identical legacy database")
+	for _, root := range []string{caller, target} {
+		dir := filepath.Join(root, ".specify", "project-cognition")
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "project-cognition.db"), database, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	old, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(caller); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chdir(old) })
+	run := func(args []string) map[string]any {
+		t.Helper()
+		var stdout, stderr bytes.Buffer
+		code := Run(args, &stdout, &stderr, "test")
+		t.Logf("argv=%q exit=%d stdout=%s stderr=%s", args, code, stdout.String(), stderr.String())
+		var payload map[string]any
+		if code != 0 || json.Unmarshal(stdout.Bytes(), &payload) != nil {
+			t.Fatalf("archive CLI returned code %d", code)
+		}
+		return payload
+	}
+	inspected := run([]string{"archive-incompatible-store", "--inspect", "--project-root", filepath.Join("..", filepath.Base(target)), "--format", "json"})
+	if inspected["status"] != "inspected" || inspected["sha256"] != fmt.Sprintf("%x", sha256.Sum256(database)) {
+		t.Fatalf("unexpected inspection: %v", inspected)
+	}
+	alias := filepath.Join(base, "project alias")
+	pointAlias := func(destination string) {
+		t.Helper()
+		if runtime.GOOS == "windows" {
+			if output, err := exec.Command("cmd.exe", "/c", "mklink", "/J", alias, destination).CombinedOutput(); err != nil {
+				t.Fatalf("create isolated project alias: %v %s", err, output)
+			}
+		} else if err := os.Symlink(destination, alias); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pointAlias(target)
+	t.Cleanup(func() { _ = os.Remove(alias) })
+	inspected = run([]string{"archive-incompatible-store", "--inspect", "--project-root", alias, "--format", "json"})
+	argv := []string{}
+	for _, arg := range inspected["archive_argv"].([]any) {
+		argv = append(argv, arg.(string))
+	}
+	// The directory alias is not a durable identity. Even another database
+	// with exactly the same digest must remain untouched after redirection.
+	if err := os.Remove(alias); err != nil {
+		t.Fatal(err)
+	}
+	pointAlias(caller)
+	archived := run(argv[2:])
+	callerPaths, _ := rt.ResolvePaths(caller)
+	targetPaths, _ := rt.ResolvePaths(target)
+	if got, err := os.ReadFile(callerPaths.DatabasePath); err != nil || !bytes.Equal(got, database) {
+		t.Fatalf("decoy project was changed: %v", err)
+	}
+	if _, err := os.Stat(targetPaths.DatabasePath); !os.IsNotExist(err) {
+		t.Fatalf("target database was not archived: %v", err)
+	}
+	if got, err := os.ReadFile(filepath.Join(target, filepath.FromSlash(archived["archive_path"].(string)))); err != nil || !bytes.Equal(got, database) {
+		t.Fatalf("target archive not preserved: %v", err)
+	}
+	if archived["status"] != "archived" || archived["next_action"] != "run_map_scan_build" || archived["next_working_directory"] != target {
+		t.Fatalf("unsafe cross-project follow-up: %v", archived)
+	}
+	if next, ok := archived["next_argv"].([]any); !ok || len(next) != 0 {
+		t.Fatalf("unexpected unbound scan command: %v", archived)
+	}
+}

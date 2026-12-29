@@ -111,7 +111,7 @@ jobs:
           PY
       - name: Build the matching native runtime
         working-directory: tools/specify-runtime
-        run: go build -o "$E2E_RUNTIME" .
+        run: CGO_ENABLED=0 go build -o "$E2E_RUNTIME" .
       - name: Build the wheel and verify E2E archive bytes and RECORD
         run: |
           uv build --wheel --out-dir "$E2E_WORK/dist"

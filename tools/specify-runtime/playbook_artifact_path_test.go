@@ -82,3 +82,51 @@ func TestDoPrepareArtifactPathExceptionPreservesSafetyRules(t *testing.T) {
 		})
 	}
 }
+
+func TestDoPrepareDeclaredFileArguments(t *testing.T) {
+	const source = "fixtures/NorthStarDesktopV2InputManifest.json"
+	const basename = "NorthStarDesktopV2InputManifest.json"
+	if redactLearningText(source).text == source {
+		t.Fatal("fixture must exercise the fallback entropy detector")
+	}
+	for _, test := range []struct {
+		name, cwd, arg, policy string
+		shell, declare, allow  bool
+	}{
+		{name: "declared project file", cwd: ".", arg: source, declare: true, allow: true},
+		{name: "cwd relative declared file", cwd: "fixtures", arg: basename, declare: true, allow: true},
+		{name: "Windows separator", cwd: ".", arg: "fixtures\\NorthStarDesktopV2InputManifest.json", declare: true, allow: true},
+		{name: "existing but undeclared", cwd: ".", arg: source},
+		{name: "shell code", cwd: ".", arg: source, shell: true, declare: true},
+		{name: "project private term", cwd: ".", arg: source, declare: true, policy: `{"project_learning":{"detectors":{"sensitive_terms":["NorthStarDesktopV2"]}}}`},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			argv := []string{"verify-tool", "--file", test.arg}
+			if test.shell {
+				argv = []string{"pwsh", "-Command", test.arg}
+			}
+			root, input := playbookArtifactPathFixture(t, argv)
+			mustWriteLearningTest(t, filepath.Join(root, filepath.FromSlash(source)), "{}")
+			if test.declare {
+				input.Definition.SourceFiles = append(input.Definition.SourceFiles, source)
+			}
+			if test.policy != "" {
+				mustWriteLearningTest(t, filepath.Join(root, ".specify", "config.json"), test.policy)
+			}
+			input.Definition.Checks[0].Cwd = test.cwd
+			before := doFastTree(t, root)
+			data, err := doPrepare(root, input)
+			if test.allow {
+				if err != nil {
+					t.Fatalf("declared portable file rejected: %v", err)
+				}
+				if got := data["start_input"].(doStartInput).Definition.Checks[0].Argv[2]; got != test.arg {
+					t.Fatalf("argument changed: %q", got)
+				}
+			} else if err == nil {
+				t.Fatal("sensitive or undeclared file argument admitted")
+			}
+			doPrepareValidationUnchanged(t, root, before)
+		})
+	}
+}

@@ -88,9 +88,10 @@ Once the release trigger workflow completes:
 1. A `chore/release-vX.Y.Z` branch is pushed with the version bump commit
 2. The git tag is pushed, pointing to that commit
 3. The **Release Workflow** is automatically triggered by the tag push
-4. The unified runtime is cross-compiled for the five supported platforms
-5. `scripts/publish-runtime-release.py` verifies provenance and publishes the five binaries plus `SHA256SUMS` to `chenziyang110/spec-kit-plus-releases`
-6. A PR is opened to merge the version bump branch into `main`
+4. The tagged source passes a bounded critical contract suite on Linux, Windows and macOS (shared install/upgrade, native hook, JSON, Do, mutation admission and recovery). Both public publishers require this check before publishing missing or invalid assets. Full CI remains separate.
+5. The unified runtime is cross-compiled for the five supported platforms
+6. `scripts/publish-runtime-release.py` verifies provenance and publishes the five binaries plus `SHA256SUMS` to `chenziyang110/spec-kit-plus-releases`
+7. A PR is opened to merge the version bump branch into `main`
 
 > **Note**: Merge the auto-opened PR after the release is published to keep `main` in sync.
 

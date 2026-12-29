@@ -365,6 +365,29 @@ def test_runtime_env_is_one_executable_path_not_an_argv_vector(
     assert runtime._env_argv() == [configured]
 
 
+def test_runtime_source_fallback_uses_release_pure_go_configuration(tmp_path, monkeypatch):
+    runtime = _load_runtime()
+    source = tmp_path / "source"
+    source.mkdir()
+    dest = tmp_path / RUNTIME_BINARY_NAME
+
+    def build(command, **kwargs):
+        assert command == ["go", "build", "-o", str(dest), "."]
+        assert kwargs["cwd"] == source
+        assert kwargs["env"]["CGO_ENABLED"] == "0"
+        assert kwargs["env"]["SPECIFY_RUNTIME_FIXTURE_ENV"] == "preserved"
+        _write_executable(dest)
+        return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
+
+    monkeypatch.setenv("CGO_ENABLED", "1")
+    monkeypatch.setenv("SPECIFY_RUNTIME_FIXTURE_ENV", "preserved")
+    monkeypatch.setattr(runtime.shutil, "which", lambda _: "go")
+    monkeypatch.setattr(runtime.subprocess, "run", build)
+    assert runtime._build_from_source(source, dest) == dest
+    assert dest.is_file()
+    assert os.environ["CGO_ENABLED"] == "1"
+
+
 def test_source_bound_runtime_binding_metadata_requires_matching_source_fingerprint(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

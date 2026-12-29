@@ -91,16 +91,18 @@ def check_paths(root: Path, paths: list[str], *, path_only: bool, deleted_paths:
     # Discovery and validation are separate processes; preserve the existing
     # per-command cap while bounding the complete pair, including startup.
     deadline = time.monotonic() + 2 * COMMAND_TIMEOUT
+    operation = "api ensure"
+    result = None
     try:
-        ensured = subprocess.run(
+        result = subprocess.run(
             [*argv, "api", "ensure", "--capabilities", "assets.check", "--format", "json"],
             cwd=root, capture_output=True, text=True, encoding="utf-8",
             errors="replace", timeout=COMMAND_TIMEOUT, check=False,
         )
-        discovery = json.loads(ensured.stdout)
+        discovery = json.loads(result.stdout)
         data = discovery.get("data") if isinstance(discovery, dict) else None
         if not (
-            ensured.returncode == 0 and isinstance(discovery, dict) and discovery.get("status") == "ok"
+            result.returncode == 0 and isinstance(discovery, dict) and discovery.get("status") == "ok"
             and isinstance(data, dict)
             and data.get("requested") == ["assets.check"]
             and data.get("present") == ["assets.check"]
@@ -110,12 +112,20 @@ def check_paths(root: Path, paths: list[str], *, path_only: bool, deleted_paths:
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             return _unavailable("the runtime check exceeded its bounded hook deadline")
+        operation = "assets check"
+        result = None
         result = subprocess.run(command, cwd=root, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=min(COMMAND_TIMEOUT, remaining), check=False)
         payload = json.loads(result.stdout)
     except subprocess.TimeoutExpired:
-        return _unavailable("the runtime check exceeded its bounded hook deadline")
-    except (OSError, ValueError):
-        return _unavailable("the runtime returned no valid asset-check result")
+        return _unavailable(f"the runtime {operation} exceeded its bounded hook deadline")
+    except OSError as exc:
+        return _unavailable(f"could not launch the pinned runtime for {operation} (OS error {exc.errno})")
+    except ValueError:
+        # Only static operation names and numeric process status are safe.
+        # Child stderr/stdout or invalid argv may contain local or protected data.
+        if result is None:
+            return _unavailable(f"could not invoke the pinned runtime for {operation} with its configured arguments")
+        return _unavailable(f"the runtime {operation} returned no valid JSON (exit code {result.returncode})")
     if not isinstance(payload, dict):
         return _unavailable("the runtime returned an invalid asset-check result")
     status = str(payload.get("status", ""))

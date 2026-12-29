@@ -44,7 +44,7 @@ func TestMutationCloseoutRecoveryInspectsIncompatibleGraphWithoutMutation(t *tes
 		t.Fatal(err)
 	}
 	argv := mutationCognitionRecoveryArgv(absolute, "sp-quick", []string{"src/app.go"})
-	want := []string{"specify-runtime", "cognition", "archive-incompatible-store", "--inspect", "--format", "json"}
+	want := []string{"specify-runtime", "cognition", "archive-incompatible-store", "--inspect", "--project-root", project, "--format", "json"}
 	if !reflect.DeepEqual(argv, want) {
 		t.Fatalf("incompatible graph retries the blocked planner: %#v", argv)
 	}
@@ -55,7 +55,9 @@ func TestMutationCloseoutRecoveryInspectsIncompatibleGraphWithoutMutation(t *tes
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Chdir(project); err != nil {
+	decoy := t.TempDir()
+	mustMkdir(t, filepath.Join(decoy, ".specify", "project-cognition"))
+	if err := os.Chdir(decoy); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Chdir(previousDir) })
@@ -651,6 +653,9 @@ func TestR1ImplementTerminalMissingReceiptReturnsPlanner(t *testing.T) {
 	withImplementCwd(t, project)
 	writeImplementJSONFile(t, filepath.Join(feature, "worker-results", "T001.json"), map[string]any{
 		"task_id": "T001", "status": "success", "validation_results": []any{map[string]any{"command": "pytest -q", "status": "passed"}}, "summary": "Implemented task",
+		// The canonical retained path accounting comes from the worker result,
+		// not the lifecycle projection's changed_paths field alone.
+		"changed_paths": []any{"src/product.txt"},
 	})
 	writeImplementJSONFile(t, filepath.Join(feature, "implementation-review", "tasks", "T001.json"), map[string]any{
 		"version": 1, "task_id": "T001", "status": "accepted", "blockers": []any{}, "changed_paths": []any{"src/product.txt"},
@@ -670,7 +675,7 @@ func TestR1ImplementTerminalMissingReceiptReturnsPlanner(t *testing.T) {
 		t.Fatalf("terminal before cognition exit=%d %s", code, out.String())
 	}
 	env := decodeImplementEnvelope(t, out.Bytes())
-	if len(env.NextArgv) < 3 || env.NextArgv[2] != "closeout-plan" || strings.Contains(strings.Join(env.NextArgv, " "), "mutation-receipt") {
+	if len(env.NextArgv) < 3 || env.NextArgv[2] != "closeout-plan" || optionValue(env.NextArgv, "--changed-path", "") != "src/product.txt" || strings.Contains(strings.Join(env.NextArgv, " "), "mutation-receipt") {
 		t.Fatalf("wrong missing receipt recovery: %#v", env)
 	}
 	for _, name := range []string{"implementation-summary.md", "implementation-handoff.json"} {

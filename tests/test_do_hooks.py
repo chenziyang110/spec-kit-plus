@@ -622,7 +622,11 @@ def test_native_do_finish_hook_rejects_unfinished_then_allows_completed_operatio
         native_payload["transcript_path"] = str(transcript)
     else:
         native_payload["prompt"] = f"/sp-do resume {session_id}"
-    argv = [sys.executable, source.name]
+    # Reusable playbooks must not contain this machine's Python installation path.
+    # Keep the executed command identical to the declared portable argv.
+    interpreter = Path(sys.executable)
+    env["PATH"] = str(interpreter.parent) + os.pathsep + env.get("PATH", "")
+    argv = [interpreter.name, source.name]
     definition = {
         "operation": "check", "target": "native-hook", "owner": source.name, "variant": kind,
         "title": "Inspect the actual native operation", "goal": "Inspect the actual native operation",
@@ -664,7 +668,7 @@ def test_native_do_finish_hook_rejects_unfinished_then_allows_completed_operatio
         session = runtime("do", "record", session_id, payload={"expected_revision": session["revision"],
                           "request_id": target + "-start", "events": [event]})
         started = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
-        result = subprocess.run(argv, cwd=project, check=True, capture_output=True, text=True)
+        result = subprocess.run(argv, cwd=project, check=True, capture_output=True, text=True, env=env)
         finished = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
         event |= {"event": "completed", "status": "passed", "evidence_origin": "agent_tool_observation",
                   "tool_call_id": kind + "-native-" + target, "argv": argv, "cwd": ".", "started_at": started,

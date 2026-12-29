@@ -59,6 +59,32 @@ func validatePlaybookSensitiveContent(root string, definition PlaybookDefinition
 	}
 	argvScriptTokens := map[string]map[string]bool{}
 	argvPublicTokens := map[string]string{}
+	argvDeclaredPathTokens := map[string]map[string]bool{}
+	// A path already accepted as explicit source/output metadata can also be
+	// used as a complete data argv item. Match the declared project path, not
+	// arbitrary filenames, flags, inline code, or private machine locations.
+	declaredPaths := map[string]bool{}
+	rememberPath := func(value string) {
+		if playbookPublicPathToken.MatchString(value) {
+			if _, err := playbookSafePath(root, value, false); err == nil {
+				declaredPaths[value] = true
+			}
+		}
+	}
+	for _, source := range definition.SourceFiles {
+		rememberPath(source)
+	}
+	for _, step := range definition.Steps {
+		for _, source := range step.SourceWrites {
+			rememberPath(source)
+		}
+	}
+	for _, check := range definition.Checks {
+		switch check.Kind {
+		case "file", "json", "junit":
+			rememberPath(check.ResultPath)
+		}
+	}
 	prosePublicTokens := map[string]bool{}
 	prosePointers := map[string]bool{"/title": true, "/goal": true}
 	bindProseScript := func(source string) {
@@ -94,6 +120,17 @@ func validatePlaybookSensitiveContent(root string, definition PlaybookDefinition
 				continue
 			}
 			argumentPointer := pointer + "/argv/" + strconv.Itoa(i)
+			if i > 0 {
+				candidate := strings.TrimPrefix(strings.ReplaceAll(arg, "\\", "/"), "./")
+				if playbookPublicPathToken.MatchString(candidate) &&
+					(strings.Contains(candidate, "/") || path.Ext(candidate) != "") &&
+					!strings.HasPrefix(candidate, "/") && !strings.HasPrefix(candidate, "../") &&
+					path.Clean(candidate) == candidate && declaredPaths[path.Join(cwd, candidate)] {
+					tokens := map[string]bool{}
+					playbookAddPublicPathTokens(tokens, candidate)
+					argvDeclaredPathTokens[argumentPointer] = tokens
+				}
+			}
 			if i > 0 && fileScript >= 0 {
 				option, value, assigned := strings.Cut(arg, "=")
 				name := strings.TrimLeft(option, "-")
@@ -189,7 +226,7 @@ func validatePlaybookSensitiveContent(root string, definition PlaybookDefinition
 				}
 			}
 			redacted := redactLearningTextWithPolicyAndEntropyFilter(projection, policy, func(token string) bool {
-				return publicTokens[token] || argvScriptTokens[path.Dir(pointer)][token] || argvPublicTokens[pointer] == token ||
+				return publicTokens[token] || argvScriptTokens[path.Dir(pointer)][token] || argvPublicTokens[pointer] == token || argvDeclaredPathTokens[pointer][token] ||
 					(prosePointers[pointer] && prosePublicTokens[token]) ||
 					(key == "argv" && playbookPowerShellPreference.MatchString(token))
 			})

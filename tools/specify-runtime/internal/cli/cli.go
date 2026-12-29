@@ -294,25 +294,24 @@ func readRuntimePreparedReconciliationPacket(paths rt.Paths, inputFile string) (
 }
 
 func readInlineJSONOrStdin(inputJSON string, inlineProvided bool) ([]byte, error) {
-	const maxInputBytes = int64(16 * 1024 * 1024)
-	if inlineProvided {
-		if inputJSON == "" {
+	const maxInputBytes = int64(rt.MaxAgentJSONInputBytes)
+	if inlineProvided && strings.TrimSpace(inputJSON) != "-" {
+		if strings.TrimSpace(inputJSON) == "" {
 			return nil, fmt.Errorf("--input-json must not be empty")
 		}
 		if int64(len(inputJSON)) > maxInputBytes {
 			return nil, fmt.Errorf("--input-json exceeds the 16 MiB limit")
 		}
-		return []byte(inputJSON), nil
+		return rt.StripJSONInputBOM([]byte(inputJSON)), nil
 	}
-	reader := io.LimitReader(os.Stdin, maxInputBytes+1)
-	data, err := io.ReadAll(reader)
+	data, err := io.ReadAll(io.LimitReader(os.Stdin, maxInputBytes+1))
 	if err != nil {
 		return nil, err
 	}
 	if int64(len(data)) > maxInputBytes {
 		return nil, fmt.Errorf("stdin input exceeds the 16 MiB limit")
 	}
-	return data, nil
+	return rt.StripJSONInputBOM(data), nil
 }
 
 func flagWasSet(fs *flag.FlagSet, name string) bool {
@@ -1790,31 +1789,20 @@ func scopedRegisterCommand(args []string, stdout io.Writer, stderr io.Writer, pa
 }
 
 func readProjectJSONInput(raw, projectRoot string, provided bool) ([]byte, error) {
-	raw = strings.TrimSpace(raw)
-	if !provided || raw == "" || raw == "-" {
+	if !provided {
 		return readInlineJSONOrStdin(raw, false)
 	}
-	if strings.HasPrefix(raw, "@") {
-		rel := strings.TrimSpace(strings.TrimPrefix(raw, "@"))
-		if rel == "" {
+	trimmed := strings.TrimSpace(raw)
+	if strings.HasPrefix(trimmed, "@") {
+		path := strings.TrimSpace(strings.TrimPrefix(trimmed, "@"))
+		if path == "" {
 			return nil, fmt.Errorf("@path must not be empty")
 		}
-		if filepath.IsAbs(rel) || filepath.VolumeName(rel) != "" {
-			return nil, fmt.Errorf("@path must be project-relative")
-		}
-		path := filepath.Join(projectRoot, filepath.FromSlash(rel))
-		resolved, err := filepath.Abs(path)
+		data, err := rt.ReadBoundedProjectInput(projectRoot, path, rt.MaxAgentJSONInputBytes, os.Open)
 		if err != nil {
 			return nil, err
 		}
-		base, err := filepath.Abs(projectRoot)
-		if err != nil {
-			return nil, err
-		}
-		if relative, err := filepath.Rel(base, resolved); err != nil || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) || filepath.IsAbs(relative) {
-			return nil, fmt.Errorf("@path escapes project root")
-		}
-		return os.ReadFile(resolved)
+		return rt.StripJSONInputBOM(data), nil
 	}
 	return readInlineJSONOrStdin(raw, true)
 }

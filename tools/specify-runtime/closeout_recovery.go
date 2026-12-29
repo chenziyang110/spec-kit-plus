@@ -11,7 +11,9 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/chenziyang110/spec-kit-plus/tools/specify-runtime/internal/query"
 	rt "github.com/chenziyang110/spec-kit-plus/tools/specify-runtime/internal/runtime"
+	"github.com/chenziyang110/spec-kit-plus/tools/specify-runtime/internal/runtimegate"
 	"github.com/chenziyang110/spec-kit-plus/tools/specify-runtime/internal/store"
 	"github.com/chenziyang110/spec-kit-plus/tools/specify-runtime/internal/update"
 )
@@ -65,6 +67,70 @@ func closeoutRecoveryArgv(paths rt.Paths, action, id, digest string) []string {
 		argv = append(argv, "--expected-digest", digest)
 	}
 	return append(argv, "--format", "json")
+}
+
+// Returned recovery_cwd changes where the command will be launched. Bind its
+// argv to the target runtime itself, not a relative path calculated from the
+// caller's current (possibly different project's) directory. Never persist
+// this absolute executable into a portable scope receipt.
+func boundRecoveryArgvForCwd(paths rt.Paths, argv []string) []string {
+	if len(argv) == 0 {
+		return nil
+	}
+	executable := fixedProjectRuntime(paths.Root)
+	if executable == "" {
+		var err error
+		executable, err = os.Executable()
+		if err != nil {
+			return nil
+		}
+		executable, err = filepath.Abs(executable)
+		if err != nil {
+			return nil
+		}
+	}
+	return append([]string{executable}, argv[1:]...)
+}
+
+func closeoutDebtRecoveryData(paths rt.Paths, data map[string]any, debt *mutationCognitionGraphDebt) {
+	if debt == nil || debt.CauseCode != rt.GreenfieldBaselineHasProjectCodeReason {
+		return
+	}
+	data["recovery_cwd"] = paths.Root
+	data["recovery_argv"] = boundRecoveryArgvForCwd(paths, debt.RecoveryArgv)
+	data["recovery_workflow_routes"] = query.RebuildAction().WorkflowRoutes
+}
+
+// Some cognition commands resolve the project from cwd rather than accepting
+// --project-root. State the actual invocation directory in the response.
+func closeoutBaselineRecoveryData(paths rt.Paths, data map[string]any, err *update.CloseoutBaselineError) {
+	data["cause_code"], data["baseline_readiness"] = err.CauseCode, err.Readiness
+	data["error"], data["recommended_next_action"] = err.Error(), err.Action
+	data["recovery_cwd"] = paths.Root
+	argv := []string{"specify-runtime", "cognition", "status", "--format", "json"}
+	switch err.Action {
+	case runtimegate.RepairStatusAction:
+		argv = []string{"specify-runtime", "cognition", "repair-status", "--format", "json"}
+	case runtimegate.FinalizeUpdateAction:
+		argv = []string{"specify-runtime", "cognition", "validate-build", "--format", "json"}
+	case "inspect_incompatible_store":
+		argv = []string{"specify-runtime", "cognition", "archive-incompatible-store", "--inspect", "--project-root", paths.Root, "--format", "json"}
+	case "run_map_scan_build":
+		data["recovery_workflow_routes"] = query.RebuildAction().WorkflowRoutes
+		data["recovery_instruction"] = "Build the full project cognition baseline in this project, then retry the same bounded closeout; keep any existing durable intent for exact recovery."
+	}
+	data["recovery_argv"] = boundRecoveryArgvForCwd(paths, argv)
+}
+
+func closeoutRetainedIntentRecoveryData(paths rt.Paths, id string, data map[string]any) {
+	if committed, err := closeoutCommittedUpdate(paths, id); err == nil && committed != "" {
+		data["committed_update_id"] = committed
+		data["baseline_recovery_action"], data["baseline_recovery_argv"] = data["recommended_next_action"], data["recovery_argv"]
+		delete(data, "recovery_workflow_routes")
+		data["recommended_next_action"] = "inspect_closeout_intent"
+		data["recovery_argv"] = boundRecoveryArgvForCwd(paths, closeoutRecoveryArgv(paths, "inspect", id, ""))
+		data["recovery_instruction"] = "The existing intent already committed. Inspect the exact journal before changing the generation; preserve both the durable owner and audit history."
+	}
 }
 
 func closeoutRepairPath(paths rt.Paths, id string) string {
@@ -176,6 +242,74 @@ func closeoutCommitInActiveGeneration(paths rt.Paths, updateID string) (bool, er
 		return false, err
 	}
 	return active == generation, nil
+}
+
+// Older runtimes persisted first-code closeout intents and sometimes committed
+// the audit-only needs_rebuild update before failing the closeout. Only the
+// same current native owner and the exact queue head may convert that record
+// into visible graph debt. Never replay the audit into a different generation.
+func greenfieldReplayDebtCandidate(paths rt.Paths, scopeDir, scope string, intent closeoutIntent) ([]string, string, error) {
+	effective, err := greenfieldDebtScope(paths, scopeDir, scope, closeoutIntentUpdateInput(intent), intent.ChangedPaths, intent.StrongBinding, intent.DoBinding, intent.ScopedRegistrationJSON)
+	if err != nil || len(effective) == 0 {
+		return nil, "", err
+	}
+	pending, err := listCloseoutIntents(paths)
+	if err != nil {
+		return nil, "", err
+	}
+	if len(pending) == 0 {
+		return nil, "", fmt.Errorf("greenfield debt replay requires the exact durable closeout")
+	}
+	if pending[0].ID != intent.ID {
+		return nil, "", &closeoutReplayError{IntentID: pending[0].ID, Err: fmt.Errorf("greenfield debt replay requires the exact oldest durable closeout")}
+	}
+	committed, err := closeoutCommittedUpdate(paths, intent.ID)
+	if err != nil {
+		return nil, "", err
+	}
+	if committed == "" {
+		if intent.State != "pending_update" || intent.UpdateID != "" || intent.UpdateOutcome != "" || intent.ActiveGenerationID != "" {
+			return nil, "", fmt.Errorf("legacy first-code intent does not prove an uncommitted update")
+		}
+		return effective, "", nil
+	}
+	if (intent.State != "pending_update" && intent.State != "pending_validation") || (intent.UpdateID != "" && intent.UpdateID != committed) || (intent.UpdateOutcome != "" && intent.UpdateOutcome != update.ResultNeedsRebuild) {
+		return nil, "", fmt.Errorf("legacy first-code intent does not identify an unfinished rebuild audit")
+	}
+	status, err := rt.ReadStatus(paths)
+	if err != nil {
+		return nil, "", err
+	}
+	if status.LastUpdateID != committed || status.LastUpdateOutcome != update.ResultNeedsRebuild || (intent.ActiveGenerationID != "" && intent.ActiveGenerationID != status.ActiveGenerationID) {
+		return nil, "", fmt.Errorf("legacy first-code audit is not the current update in its original generation")
+	}
+	st, err := store.OpenExisting(paths)
+	if err != nil {
+		return nil, "", err
+	}
+	defer st.Close()
+	var generation, outcome, reason, changed, nodes, claims, slices, rawAttrs string
+	if err := st.DB().QueryRowContext(context.Background(), `SELECT generation_id, result_state, "trigger", changed_paths_json, affected_nodes_json, affected_claims_json, affected_slices_json, attrs_json FROM updates WHERE id = ?`, committed).Scan(&generation, &outcome, &reason, &changed, &nodes, &claims, &slices, &rawAttrs); err != nil {
+		return nil, "", err
+	}
+	var attrs struct {
+		IntentID    string          `json:"closeout_intent_id"`
+		Workflow    string          `json:"workflow"`
+		Rebuild     string          `json:"rebuild_reason"`
+		ScopeResult string          `json:"scope_result_state"`
+		PathChanges json.RawMessage `json:"path_changes"`
+	}
+	var recordedPaths []string
+	if json.Unmarshal([]byte(rawAttrs), &attrs) != nil || json.Unmarshal([]byte(changed), &recordedPaths) != nil || generation != status.ActiveGenerationID || outcome != update.ResultNeedsRebuild || reason != intent.Reason || attrs.IntentID != intent.ID || attrs.Workflow != intent.Workflow || attrs.Rebuild != rt.GreenfieldBaselineHasProjectCodeReason || attrs.ScopeResult != update.ResultNeedsRebuild || !equalCloseoutPaths(recordedPaths, effective) || (len(intent.ChangedBasis) > 0 && !equalCloseoutPaths(intent.ChangedBasis, effective)) {
+		return nil, "", fmt.Errorf("legacy first-code journal does not match the exact owner and scope")
+	}
+	for _, raw := range []string{nodes, claims, slices, string(attrs.PathChanges)} {
+		var values []json.RawMessage
+		if json.Unmarshal([]byte(raw), &values) != nil || len(values) != 0 {
+			return nil, "", fmt.Errorf("legacy first-code journal cannot prove that it was audit-only")
+		}
+	}
+	return effective, committed, nil
 }
 
 func publishCloseoutRepairLocked(paths rt.Paths, record closeoutRepairRecord) error {
@@ -308,6 +442,17 @@ func closeoutRecoveryFailure(stdout io.Writer, paths rt.Paths, id, category stri
 	if validCloseoutIntentID(id) {
 		env.Data["recovery_argv"] = closeoutRecoveryArgv(paths, "inspect", id, "")
 	}
+	var baselineErr *update.CloseoutBaselineError
+	if errors.As(err, &baselineErr) {
+		env.Data["closeout_status"] = "baseline_recovery_required"
+		env.Data["allowed_close"] = false
+		env.Data["intent_retained"] = true
+		closeoutBaselineRecoveryData(paths, env.Data, baselineErr)
+		if validCloseoutIntentID(id) {
+			env.Data["inspect_argv"] = boundRecoveryArgvForCwd(paths, closeoutRecoveryArgv(paths, "inspect", id, ""))
+			closeoutRetainedIntentRecoveryData(paths, id, env.Data)
+		}
+	}
 	env.Blockers = []any{map[string]any{"category": category, "owner": "project_cognition", "detail": err.Error()}}
 	return writeEnvelope(stdout, env)
 }
@@ -380,7 +525,18 @@ func runCognitionCloseoutInspectCLI(args []string, stdout io.Writer) int {
 		}
 	}
 	committed, err := closeoutCommittedUpdate(paths, id)
+	var baselineErr *update.CloseoutBaselineError
+	baselineErrValue := update.PreflightCloseoutBaseline(paths, closeoutIntentUpdateInput(intent))
+	_ = errors.As(baselineErrValue, &baselineErr)
 	if err != nil {
+		if baselineErr != nil {
+			// A missing/unreadable DB cannot prove that a historical intent
+			// never committed. Keep the owner and name the actual prerequisite.
+			env := NewEnvelope("ok", "closeout baseline must be repaired before commit state can be established")
+			env.Data = map[string]any{"read_only": true, "intent_id": id, "input_digest": intent.InputDigest, "scope": intent.Scope, "workflow": intent.Workflow, "state": intent.State, "closeout_status": "baseline_recovery_required", "commit_state": "unknown"}
+			closeoutBaselineRecoveryData(paths, env.Data, baselineErr)
+			return writeEnvelope(stdout, env)
+		}
 		return closeoutRecoveryFailure(stdout, paths, id, "commit_state_unknown", err)
 	}
 	data := map[string]any{"read_only": true, "intent_id": id, "input_digest": intent.InputDigest, "scope": intent.Scope, "workflow": intent.Workflow, "state": intent.State, "changed_paths": intent.ChangedPaths, "committed": committed != ""}
@@ -410,12 +566,58 @@ func runCognitionCloseoutInspectCLI(args []string, stdout io.Writer) int {
 		return writeEnvelope(stdout, env)
 	}
 	prepared, inputErr := prepareCloseoutInput(paths, intent.Workflow, intent.PayloadJSON, intent.DeltaSessionID, intent.VerificationOverride, intent.CommitRange)
+	if inputErr == nil && (prepared.DeltaDigest != intent.DeltaDigest || !equalCloseoutPaths(prepared.ChangedPaths, intent.ChangedPaths)) {
+		inputErr = fmt.Errorf("replay input no longer matches its bound scope or delta")
+	}
 	if inputErr == nil && len(prepared.Missing) == 0 && committed == "" {
 		inputErr = update.ValidateCloseoutPathChanges(paths, closeoutIntentUpdateInput(intent))
 	}
 	if inputErr == nil && len(prepared.Missing) == 0 {
-		data["recommended_next_action"] = "replay_closeout_intent"
-		data["replay_argv"] = closeoutRecoveryArgv(paths, "replay", id, intent.InputDigest)
+		if baselineErr != nil {
+			data["closeout_status"] = "baseline_recovery_required"
+			closeoutBaselineRecoveryData(paths, data, baselineErr)
+			if baselineErr.CauseCode == rt.GreenfieldBaselineHasProjectCodeReason {
+				absScope, relScope, err := resolveCloseoutApplyScope(paths.Root, intent.Scope)
+				if err == nil {
+					effective, _, candidateErr := greenfieldReplayDebtCandidate(paths, absScope, relScope, intent)
+					if candidateErr == nil && len(effective) > 0 {
+						data["closeout_status"] = "greenfield_debt_replay_available"
+						data["recommended_next_action"] = "replay_closeout_intent"
+						data["replay_argv"] = boundRecoveryArgvForCwd(paths, closeoutRecoveryArgv(paths, "replay", id, intent.InputDigest))
+						data["baseline_recovery_argv"], data["recovery_argv"] = data["recovery_argv"], data["replay_argv"]
+						data["recovery_instruction"] = "Replay this exact first-code intent to record its verified source scope as graph debt; then build the full graph baseline."
+						if committed != "" {
+							data["committed_update_id"] = committed
+						}
+					} else if candidateErr != nil {
+						data["debt_replay_refusal"] = candidateErr.Error()
+						var earlier *closeoutReplayError
+						if errors.As(candidateErr, &earlier) {
+							data["closeout_status"] = "intent_recovery_blocked"
+							data["blocked_intent_id"] = earlier.IntentID
+							data["recommended_next_action"] = "inspect_closeout_intent"
+							data["recovery_argv"] = boundRecoveryArgvForCwd(paths, closeoutRecoveryArgv(paths, "inspect", earlier.IntentID, ""))
+							data["recovery_instruction"] = "Recover the earlier durable queue head before replaying this first-code intent."
+						}
+					}
+				}
+			}
+			if committed != "" && data["closeout_status"] == "baseline_recovery_required" {
+				closeoutRetainedIntentRecoveryData(paths, id, data)
+				// A status repair remains the first executable prerequisite;
+				// otherwise never instruct a generation change with unresolved
+				// committed ownership.
+				if baselineErr.Action == runtimegate.RepairStatusAction {
+					closeoutBaselineRecoveryData(paths, data, baselineErr)
+				} else {
+					data["recommended_next_action"] = "reconcile_committed_intent_through_runtime_maintainer"
+					delete(data, "recovery_argv") // No safe self-replay or new generation is authorized here.
+				}
+			}
+		} else {
+			data["recommended_next_action"] = "replay_closeout_intent"
+			data["replay_argv"] = closeoutRecoveryArgv(paths, "replay", id, intent.InputDigest)
+		}
 	} else {
 		issues := prepared.Missing
 		if inputErr != nil {
@@ -706,6 +908,11 @@ func replaySelectedCloseoutIntent(paths rt.Paths, args []string, stdout io.Write
 	absScope, _, _ := resolveCloseoutApplyScope(paths.Root, intent.Scope)
 	env := NewEnvelope("ok", "selected project cognition closeout replayed")
 	env.Data = map[string]any{"closeout_status": "recorded", "intent_id": id, "workflow": intent.Workflow, "scope": intent.Scope, "update_id": updateID, "resumed_from_intent": true, "closeout_state": receipt.ResultState, "allowed_close": mutationCognitionReceiptAllowedClose(absScope, receipt)}
+	if receipt.GraphDebt != nil {
+		env.Data["graph_debt"] = receipt.GraphDebt
+		env.Data["recommended_next_action"] = receipt.GraphDebt.RecoveryAction
+		closeoutDebtRecoveryData(paths, env.Data, receipt.GraphDebt)
+	}
 	projectQuickCloseoutApply(&env, absScope)
 	doAddCognitionContinuation(paths.Root, receipt.DoBinding, env.Data)
 	return writeEnvelope(stdout, env)

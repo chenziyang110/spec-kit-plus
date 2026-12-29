@@ -185,6 +185,12 @@ def test_install_codex_team_assets_restores_existing_configs_on_uninstall(monkey
         manifest,
         integration_key="codex",
     )
+    manifest.save()
+    first_backup = (project_root / ".specify/teams/install-state.json").read_bytes()
+    manifest = IntegrationManifest.load("codex", project_root)
+    install_codex_team_assets(project_root, manifest, integration_key="codex")
+    manifest.save()
+    assert (project_root / ".specify/teams/install-state.json").read_bytes() == first_backup
 
     merged_specify_config = json.loads(specify_config.read_text(encoding="utf-8"))
     launcher = resolve_specify_launcher_spec()
@@ -216,3 +222,91 @@ def test_install_codex_team_assets_skips_non_codex(tmp_path: Path):
     )
     
     assert len(created) == 0
+
+def test_managed_team_config_refresh_is_idempotent_and_repairs_only_known_drift(monkeypatch, tmp_path: Path):
+    from specify_cli.codex_team.installer import is_managed_team_config
+
+    monkeypatch.setattr(
+        "specify_cli.codex_team.installer.can_configure_specify_teams_mcp",
+        lambda: True,
+    )
+    manifest = IntegrationManifest("codex", tmp_path)
+    install_codex_team_assets(tmp_path, manifest, integration_key="codex")
+    manifest.save()
+    config = tmp_path / ".codex/config.toml"
+    original = config.read_bytes()
+    expected_manifest = dict(manifest.files)
+
+    def refresh():
+        current = IntegrationManifest.load("codex", tmp_path)
+        install_codex_team_assets(tmp_path, current, integration_key="codex")
+        current.save()
+        return current
+
+    for _ in range(2):
+        current = refresh()
+        assert current.files == expected_manifest
+        assert current.check_modified() == []
+        assert config.read_bytes() == original
+
+    # Emulate the old Windows append-a-blank-per-refresh bug.
+    config.write_bytes(b"\r\n\r\n" + original.replace(b"\n", b"\r\n"))
+    assert ".codex/config.toml" in current.check_modified()
+    assert is_managed_team_config(tmp_path, current, ".codex/config.toml")
+    current = refresh()
+    assert current.check_modified() == []
+    assert config.read_bytes() == original
+    assert current.files == expected_manifest
+
+    # A real launcher upgrade refreshes both owned configs and their hashes.
+    from specify_cli.launcher import SpecifyLauncherSpec
+    monkeypatch.setattr(
+        "specify_cli.codex_team.installer.resolve_specify_launcher_spec",
+        lambda: SpecifyLauncherSpec("specify-next", ("specify-next",)),
+    )
+    before_upgrade = dict(current.files)
+    current = refresh()
+    assert current.check_modified() == []
+    assert current.files[".codex/config.toml"] != before_upgrade[".codex/config.toml"]
+    assert current.files[".specify/config.json"] != before_upgrade[".specify/config.json"]
+    expected_manifest = dict(current.files)
+    upgraded = config.read_bytes()
+    assert b"specify-next" in upgraded
+
+    # A real edit is not the known blank-line drift and must stay untouched.
+    edited = b'# local model settings\n' + upgraded
+    config.write_bytes(edited)
+    assert not is_managed_team_config(tmp_path, current, ".codex/config.toml")
+    current = refresh()
+    assert config.read_bytes() == edited
+    assert current.files == expected_manifest
+    assert current.check_modified() == [".codex/config.toml"]
+
+def test_repeat_preserves_preexisting_user_config_edits_and_original_backup(monkeypatch, tmp_path: Path):
+    monkeypatch.setattr(
+        "specify_cli.codex_team.installer.can_configure_specify_teams_mcp",
+        lambda: True,
+    )
+    codex = tmp_path / ".codex/config.toml"
+    runtime = tmp_path / ".specify/config.json"
+    codex.parent.mkdir()
+    runtime.parent.mkdir()
+    codex.write_bytes(b'model = "custom"\r\nnotify = ["old-hook"]\r\n')
+    runtime.write_bytes(b'{"notify":"old-hook","user_setting":true}\r\n')
+    manifest = IntegrationManifest("codex", tmp_path)
+    install_codex_team_assets(tmp_path, manifest, integration_key="codex")
+    manifest.save()
+    state = tmp_path / ".specify/teams/install-state.json"
+    first_backup = state.read_bytes()
+    edited_codex = b'model = "new-custom"\nnotify = ["new-hook"]\n'
+    edited_runtime = b'{"notify":"new-hook","user_setting":false}\n'
+    codex.write_bytes(edited_codex)
+    runtime.write_bytes(edited_runtime)
+    manifest = IntegrationManifest.load("codex", tmp_path)
+    install_codex_team_assets(tmp_path, manifest, integration_key="codex")
+    manifest.save()
+    assert codex.read_bytes() == edited_codex
+    assert runtime.read_bytes() == edited_runtime
+    assert state.read_bytes() == first_backup
+    assert ".codex/config.toml" not in manifest.files
+    assert ".specify/config.json" not in manifest.files

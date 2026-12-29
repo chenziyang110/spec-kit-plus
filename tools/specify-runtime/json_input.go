@@ -1,17 +1,16 @@
 package main
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
-	"runtime"
 	"strings"
+
+	rt "github.com/chenziyang110/spec-kit-plus/tools/specify-runtime/internal/runtime"
 )
 
-const maxAgentJSONInputBytes = 16 * 1024 * 1024
+const maxAgentJSONInputBytes = rt.MaxAgentJSONInputBytes
 
 var openAgentInputFile = os.Open
 
@@ -53,7 +52,7 @@ func resolveJSONInputBytesFrom(raw, projectRoot, label, inputFlag string, stdin 
 	}
 	// A Windows shell may prepend a UTF-8 encoding signature. Only consume a
 	// single leading BOM for JSON, never markers inside content or text input.
-	return bytes.TrimPrefix(data, []byte("\xef\xbb\xbf")), nil
+	return rt.StripJSONInputBOM(data), nil
 }
 
 func resolveTextInputBytes(raw, projectRoot, label, inputFlag string) ([]byte, error) {
@@ -101,47 +100,9 @@ func resolveFileBackedInputBytesFrom(raw, projectRoot, label, inputFlag string, 
 		if path == "" {
 			return nil, fmt.Errorf("%s %s @path requires a non-empty path", label, inputFlag)
 		}
-		target, err := resolveProjectContainedInputPath(projectRoot, path)
+		data, err := rt.ReadBoundedProjectInput(projectRoot, path, maxBytes, openAgentInputFile)
 		if err != nil {
-			return nil, fmt.Errorf("%s %s @path is invalid: %w", label, inputFlag, err)
-		}
-		file, err := openAgentInputFile(target)
-		if err != nil {
-			return nil, fmt.Errorf("%s %s @path could not open %s: %w", label, inputFlag, target, err)
-		}
-		defer file.Close()
-		openedInfo, err := file.Stat()
-		if err != nil {
-			return nil, fmt.Errorf("%s %s @path could not inspect opened file %s: %w", label, inputFlag, target, err)
-		}
-		if !openedInfo.Mode().IsRegular() {
-			return nil, fmt.Errorf("%s %s @path must be a regular file", label, inputFlag)
-		}
-		if openedInfo.Size() > int64(maxBytes) {
-			return nil, fmt.Errorf("%s %s exceeds %d bytes", label, inputFlag, maxBytes)
-		}
-		pathInfo, err := os.Lstat(target)
-		if err != nil {
-			return nil, fmt.Errorf("%s %s @path could not inspect %s: %w", label, inputFlag, target, err)
-		}
-		if pathInfo.Mode()&os.ModeSymlink != 0 {
-			return nil, fmt.Errorf("%s %s @path must not be a symlink or reparse point", label, inputFlag)
-		}
-		if !pathInfo.Mode().IsRegular() {
-			return nil, fmt.Errorf("%s %s @path must be a regular file", label, inputFlag)
-		}
-		if !os.SameFile(openedInfo, pathInfo) {
-			return nil, fmt.Errorf("%s %s @path changed during validation", label, inputFlag)
-		}
-		if pathInfo.Size() > int64(maxBytes) {
-			return nil, fmt.Errorf("%s %s exceeds %d bytes", label, inputFlag, maxBytes)
-		}
-		data, err := io.ReadAll(io.LimitReader(file, int64(maxBytes)+1))
-		if err != nil {
-			return nil, fmt.Errorf("%s %s @path could not read %s: %w", label, inputFlag, target, err)
-		}
-		if len(data) > maxBytes {
-			return nil, fmt.Errorf("%s %s exceeds %d bytes", label, inputFlag, maxBytes)
+			return nil, fmt.Errorf("%s %s %w", label, inputFlag, err)
 		}
 		return data, nil
 	}
@@ -150,50 +111,6 @@ func resolveFileBackedInputBytesFrom(raw, projectRoot, label, inputFlag string, 
 		return nil, fmt.Errorf("%s %s exceeds %d bytes", label, inputFlag, maxBytes)
 	}
 	return data, nil
-}
-
-func resolveProjectContainedInputPath(projectRoot, rawPath string) (string, error) {
-	root := strings.TrimSpace(projectRoot)
-	if root == "" {
-		root = "."
-	}
-	rootAbs, err := filepath.Abs(root)
-	if err != nil {
-		return "", err
-	}
-	rootAbs, err = filepath.EvalSymlinks(rootAbs)
-	if err != nil {
-		return "", err
-	}
-	var target string
-	if filepath.IsAbs(rawPath) {
-		target, err = filepath.Abs(rawPath)
-	} else {
-		target, err = filepath.Abs(filepath.Join(rootAbs, filepath.FromSlash(rawPath)))
-	}
-	if err != nil {
-		return "", err
-	}
-	rel, err := filepath.Rel(rootAbs, target)
-	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return "", fmt.Errorf("path must stay inside the project root")
-	}
-	secured, err := secureProjectPath(rootAbs, filepath.ToSlash(rel))
-	if err != nil {
-		return "", err
-	}
-	cleanTarget := filepath.Clean(target)
-	cleanSecured := filepath.Clean(secured)
-	if runtime.GOOS == "windows" {
-		if !strings.EqualFold(cleanTarget, cleanSecured) {
-			return "", fmt.Errorf("path must stay inside the project root")
-		}
-		return secured, nil
-	}
-	if cleanTarget != cleanSecured {
-		return "", fmt.Errorf("path must stay inside the project root")
-	}
-	return secured, nil
 }
 
 func readAgentJSONObject(args []string, projectRoot, label string) (map[string]any, error) {

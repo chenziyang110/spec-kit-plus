@@ -1,10 +1,12 @@
+from tests.conftest import strip_ansi
 from typer.testing import CliRunner
 from specify_cli import app
 
 def test_public_preflight_help_exposes_exact_scope_flags():
     result=CliRunner().invoke(app,["hook","preflight","--help"])
     assert result.exit_code==0
-    assert "--task-packet" in result.output and "--availability-json" in result.output
+    output = strip_ansi(result.output)
+    assert "--task-packet" in output and "--availability-json" in output
 
 import hashlib
 import json

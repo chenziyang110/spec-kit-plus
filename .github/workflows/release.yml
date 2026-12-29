@@ -23,7 +23,15 @@ env:
   PUBLIC_RELEASES_REPO: chenziyang110/spec-kit-plus-releases
 
 jobs:
+  critical-regressions:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/release-critical-regressions.yml
+    with:
+      source_ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
+
   release:
+    needs: critical-regressions
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -35,6 +43,11 @@ jobs:
           token: ${{ secrets.GITHUB_TOKEN }}
           persist-credentials: false
           ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
+
+      - name: Verify the checked-out tag is the tested revision
+        env:
+          TESTED_REVISION: ${{ needs.critical-regressions.outputs.source_revision }}
+        run: test "$(git rev-parse HEAD)" = "$TESTED_REVISION"
 
       - name: Extract version from tag
         id: version
@@ -70,7 +83,8 @@ jobs:
       - uses: actions/setup-go@v7
         if: steps.check_release.outputs.complete != 'true'
         with:
-          go-version: '1.21'
+          go-version-file: tools/specify-runtime/go.mod
+          cache-dependency-path: tools/specify-runtime/go.sum
 
       - name: Cross-compile release tool binaries
         if: steps.check_release.outputs.complete != 'true'

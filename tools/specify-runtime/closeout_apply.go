@@ -218,7 +218,7 @@ func runCognitionCloseoutApplyCLIWithInput(args []string, stdin io.Reader, stdou
 			return err
 		}
 		input.ExpectedDeltaDigest = prepared.DeltaDigest
-		greenfieldResult, err = closeoutGreenfieldImplementLocked(runtime, paths, absScope, relScope, input, changedPaths, strongBinding, registrationJSON)
+		greenfieldResult, err = closeoutGreenfieldDebtLocked(runtime, paths, absScope, relScope, input, changedPaths, strongBinding, doBinding, registrationJSON)
 		if err != nil || greenfieldResult != nil {
 			return err
 		}
@@ -228,6 +228,9 @@ func runCognitionCloseoutApplyCLIWithInput(args []string, stdin io.Reader, stdou
 			// cannot: settle overlapping older ownership before publishing this
 			// new intent, then check it against the resulting active graph.
 			candidateInput := closeoutIntentUpdateInput(candidate)
+			if err := update.PreflightCloseoutBaseline(paths, candidateInput); err != nil {
+				return err
+			}
 			stablePaths, preflightErr := update.PreflightCloseoutPathChanges(paths, candidateInput)
 			if len(stablePaths) == 0 {
 				return preflightErr
@@ -260,6 +263,9 @@ func runCognitionCloseoutApplyCLIWithInput(args []string, stdin io.Reader, stdou
 				if err := doCheckCognitionBinding(paths.Root, candidate.Scope, doBinding); err != nil {
 					return err
 				}
+			}
+			if err := update.PreflightCloseoutBaseline(paths, candidateInput); err != nil {
+				return err
 			}
 			return update.ValidateCloseoutPathChanges(paths, candidateInput)
 		}, prepared.DeltaDigest)
@@ -335,6 +341,9 @@ func runCognitionCloseoutApplyCLIWithInput(args []string, stdin io.Reader, stdou
 		input.CloseoutIntentID = intent.ID
 		input.ExpectedDeltaDigest = intent.DeltaDigest
 		if err := requireCurrentCloseoutBindingLocked(runtime, paths, intent); err != nil {
+			return err
+		}
+		if err := update.PreflightCloseoutBaseline(paths, input); err != nil {
 			return err
 		}
 		updatePayload, err = runtime.RunUpdate(input)
@@ -440,7 +449,7 @@ func runCognitionCloseoutApplyCLIWithInput(args []string, stdin io.Reader, stdou
 
 	if lockedErr != nil {
 		if greenfieldResult != nil {
-			env := NewEnvelope("blocked", "greenfield rebuild debt recorded; joined source receipt not complete")
+			env := NewEnvelope("blocked", "greenfield rebuild debt recorded; bound source receipt not complete")
 			env.Data = greenfieldResult
 			env.Data["error"] = lockedErr.Error()
 			env.Blockers = []any{lockedErr.Error()}
@@ -450,6 +459,34 @@ func runCognitionCloseoutApplyCLIWithInput(args []string, stdin io.Reader, stdou
 		if errors.As(lockedErr, &replayErr) {
 			env := NewEnvelope("blocked", "an older closeout intent requires exact recovery")
 			env.Data = map[string]any{"closeout_status": "intent_recovery_blocked", "workflow": workflow, "scope": relScope, "intent_id": intent.ID, "intent_ref": intentRef, "current_intent_admitted": intent.ID != "", "replayed_intents": replayedIntents, "blocked_intent_id": replayErr.IntentID, "error": replayErr.Error(), "recommended_next_action": "inspect_closeout_intent", "recovery_argv": closeoutRecoveryArgv(paths, "inspect", replayErr.IntentID, "")}
+			var baselineErr *update.CloseoutBaselineError
+			if errors.As(replayErr, &baselineErr) {
+				baseline := map[string]any{}
+				closeoutBaselineRecoveryData(paths, baseline, baselineErr)
+				closeoutRetainedIntentRecoveryData(paths, replayErr.IntentID, baseline)
+				env.Data["baseline_recovery"] = baseline
+			}
+			return writeEnvelope(stdout, env)
+		}
+		var baselineErr *update.CloseoutBaselineError
+		if errors.As(lockedErr, &baselineErr) {
+			env := NewEnvelope("blocked", "project cognition closeout requires a usable baseline; no incremental update was performed")
+			env.Data = map[string]any{"closeout_status": "baseline_recovery_required", "workflow": workflow, "scope": relScope, "allowed_close": false, "current_intent_admitted": intent.ID != "", "mutation_performed": false, "changed_paths": changedPaths}
+			if intent.ID != "" {
+				env.Data["intent_id"], env.Data["intent_ref"] = intent.ID, intentRef
+				env.Data["inspect_argv"] = boundRecoveryArgvForCwd(paths, closeoutRecoveryArgv(paths, "inspect", intent.ID, ""))
+			}
+			if len(replayedIntents) > 0 {
+				env.Data["prior_intents_replayed"] = replayedIntents
+			}
+			closeoutBaselineRecoveryData(paths, env.Data, baselineErr)
+			if workflow == "sp-quick" && strongBinding != nil && strongBinding.ItemID != "" && baselineErr.CauseCode == rt.GreenfieldBaselineHasProjectCodeReason {
+				env.Data["binding_scope"], env.Data["binding_item_id"] = "item", strongBinding.ItemID
+				env.Data["recovery_instruction"] = "An item-scoped Quick binding needs a real graph update; cognition-join cannot use a debt receipt. Build the full baseline, then retry the same verified item scope and use its native join recovery. For new Quick work, announce the full joined Work before guard."
+			}
+			if intent.ID != "" {
+				closeoutRetainedIntentRecoveryData(paths, intent.ID, env.Data)
+			}
 			return writeEnvelope(stdout, env)
 		}
 		var pendingErr *closeoutIntentPendingError
@@ -504,8 +541,10 @@ func runCognitionCloseoutApplyCLIWithInput(args []string, stdin io.Reader, stdou
 	}
 
 	if greenfieldResult != nil {
-		env := NewEnvelope("ok", "verified Implement scope recorded; first full cognition baseline still required")
+		env := NewEnvelope("ok", "verified source scope recorded; first full cognition baseline still required")
 		env.Data = greenfieldResult
+		projectQuickCloseoutApply(&env, absScope)
+		doAddCognitionContinuation(paths.Root, doBinding, env.Data)
 		return writeEnvelope(stdout, env)
 	}
 	if completedReceipt != nil {
@@ -602,6 +641,19 @@ func replayStoredCloseoutIntentLocked(runtime *update.LockedRuntime, paths rt.Pa
 		return "", err
 	}
 	input := closeoutIntentUpdateInput(intent)
+	effective, committed, err := greenfieldReplayDebtCandidate(paths, absScope, relScope, intent)
+	if err != nil {
+		return "", err
+	}
+	if len(effective) > 0 {
+		if _, err := publishGreenfieldDebtLocked(runtime, paths, absScope, relScope, intent.Workflow, intent.ChangedPaths, effective, intent.StrongBinding, intent.DoBinding, &intent, committed); err != nil {
+			return "", err
+		}
+		return committed, nil
+	}
+	if err := update.PreflightCloseoutBaseline(paths, input); err != nil {
+		return "", err
+	}
 	payload, err := runtime.RunUpdate(input)
 	if err != nil {
 		return "", err

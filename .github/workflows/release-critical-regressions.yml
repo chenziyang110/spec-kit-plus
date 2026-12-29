@@ -1,0 +1,70 @@
+name: Release critical regressions
+
+on:
+  workflow_call:
+    inputs:
+      source_ref:
+        required: true
+        type: string
+    outputs:
+      source_revision:
+        value: ${{ jobs.resolve.outputs.revision }}
+
+permissions:
+  contents: read
+
+jobs:
+  resolve:
+    runs-on: ubuntu-latest
+    outputs:
+      revision: ${{ steps.source.outputs.revision }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.source_ref }}
+          persist-credentials: false
+      - id: source
+        run: echo "revision=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+  smoke:
+    needs: resolve
+    name: Critical runtime and install contracts (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    env:
+      CGO_ENABLED: "0"
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.resolve.outputs.revision }}
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: tools/specify-runtime/go.mod
+          cache-dependency-path: tools/specify-runtime/go.sum
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - name: Check shared runtime recovery, native paths and Do contracts
+        working-directory: tools/specify-runtime
+        run: >-
+          go test -count=1 . ./internal/cli ./internal/specvalidate
+          -run '^(TestProactive|TestAdmissionDoesNotQueue|TestCloseoutBaselineRecoveryArgv|TestBoundNativeActivityGreenfieldDebt|TestLegacyGreenfieldExactDebtReplay|TestLegacyCommittedGreenfieldWithoutNativeProof|TestBoundDoGreenfieldDebt|TestGreenfieldQuickRequiresJoinedOwner|TestSourceEvidenceProjectRootAlias|TestDoPrepareDeclaredFileArguments|TestDoPrepareArtifactPathExceptionPreservesSafetyRules|TestIssue173LegacyQueueReplaysAdoptionInOrder|TestIssue174JoinedImplementGreenfieldCloseout|TestIssue174RuntimeArgvSelectsCrossProjectRuntime)'
+      - name: Install test dependencies
+        run: uv sync --extra test
+      - name: Check new install, in-place upgrade and native hooks
+        run: >-
+          uv run pytest -q
+          tests/integrations/test_skill_layout.py
+          tests/codex_team/test_notify_hook_init.py
+          'tests/integrations/test_do_installation.py::test_real_init_installs_do_and_shared_playbook_schemas[ps-classic-sp]'
+          tests/integrations/test_do_installation.py::test_real_init_additive_profiles_preserve_do_edits_and_local_methods
+          tests/test_spx_skill.py::test_advanced_upgrade_prunes_only_unmodified_retired_spx_files
+          tests/test_do_hooks.py::test_native_do_finish_hook_rejects_unfinished_then_allows_completed_operation

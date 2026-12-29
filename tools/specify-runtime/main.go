@@ -629,11 +629,14 @@ func runWorkflow(args []string, stdout io.Writer) int {
 	}
 	projectRoot := optionValue(args, "--project-root", ".")
 	service := NewWorkflowService(projectRoot)
+	emit := func(env Envelope) int {
+		return writeProjectOwnedEnvelope(stdout, env, projectRoot, "workflow")
+	}
 	switch args[0] {
 	case "show":
-		return writeEnvelope(stdout, service.Show(WorkflowShowRequest{FeatureDir: optionValue(args, "--feature-dir", "")}))
+		return emit(service.Show(WorkflowShowRequest{FeatureDir: optionValue(args, "--feature-dir", "")}))
 	case "ensure":
-		return writeEnvelope(stdout, service.Ensure(WorkflowEnterRequest{
+		return emit(service.Ensure(WorkflowEnterRequest{
 			FeatureDir: optionValue(args, "--feature-dir", ""),
 			Command:    optionValue(args, "--command", "specify"),
 			Summary:    optionValue(args, "--summary", ""),
@@ -641,7 +644,7 @@ func runWorkflow(args []string, stdout io.Writer) int {
 	case "enter":
 		revision, env, ok := workflowRevisionOption(args, "--expected-revision", false, 0)
 		if !ok {
-			return writeEnvelope(stdout, env)
+			return emit(env)
 		}
 		env = service.Enter(WorkflowEnterRequest{
 			FeatureDir:       optionValue(args, "--feature-dir", ""),
@@ -649,24 +652,24 @@ func runWorkflow(args []string, stdout io.Writer) int {
 			ExpectedRevision: revision,
 			Summary:          optionValue(args, "--summary", ""),
 		})
-		return writeEnvelope(stdout, env)
+		return emit(env)
 	case "next":
-		return writeEnvelope(stdout, service.Next(WorkflowShowRequest{FeatureDir: optionValue(args, "--feature-dir", "")}))
+		return emit(service.Next(WorkflowShowRequest{FeatureDir: optionValue(args, "--feature-dir", "")}))
 	case "complete-stage":
 		revision, env, ok := workflowRevisionOption(args, "--expected-revision", true, 0)
 		if !ok {
-			return writeEnvelope(stdout, env)
+			return emit(env)
 		}
 		env = service.CompleteStage(WorkflowCompleteStageRequest{
 			FeatureDir:       optionValue(args, "--feature-dir", ""),
 			ExpectedRevision: revision,
 			Summary:          optionValue(args, "--summary", ""),
 		})
-		return writeEnvelope(stdout, env)
+		return emit(env)
 	case "transition":
 		revision, env, ok := workflowRevisionOption(args, "--expected-revision", true, 0)
 		if !ok {
-			return writeEnvelope(stdout, env)
+			return emit(env)
 		}
 		env = service.Transition(WorkflowTransitionRequest{
 			FeatureDir:       optionValue(args, "--feature-dir", ""),
@@ -674,11 +677,11 @@ func runWorkflow(args []string, stdout io.Writer) int {
 			ExpectedRevision: revision,
 			Summary:          optionValue(args, "--summary", ""),
 		})
-		return writeEnvelope(stdout, env)
+		return emit(env)
 	case "reopen":
 		revision, env, ok := workflowRevisionOption(args, "--expected-revision", true, 0)
 		if !ok {
-			return writeEnvelope(stdout, env)
+			return emit(env)
 		}
 		env = service.Reopen(WorkflowReopenRequest{
 			FeatureDir:           optionValue(args, "--feature-dir", ""),
@@ -690,39 +693,39 @@ func runWorkflow(args []string, stdout io.Writer) int {
 			RepairRoute:          optionValue(args, "--repair-route", ""),
 			FindingID:            optionValue(args, "--finding-id", ""),
 		})
-		return writeEnvelope(stdout, env)
+		return emit(env)
 	case "block":
 		raw, err := readAgentJSONInput(args, projectRoot, "workflow block")
 		if err != nil {
 			env := workflowInvalid("workflow block input is invalid", "invalid-block-input", err)
-			return writeEnvelope(stdout, env)
+			return emit(env)
 		}
 		request, env, ok := decodeWorkflowBlockInput(raw)
 		if !ok {
-			return writeEnvelope(stdout, env)
+			return emit(env)
 		}
 		if override := optionValue(args, "--feature-dir", ""); strings.TrimSpace(override) != "" {
 			request.FeatureDir = override
 		}
-		return writeEnvelope(stdout, service.Block(request))
+		return emit(service.Block(request))
 	case "reconcile-blocker":
 		raw, err := readAgentJSONInput(args, projectRoot, "workflow reconcile-blocker")
 		if err != nil {
 			env := workflowInvalid("workflow blocker reconciliation input is invalid", "invalid-reconcile-blocker-input", err)
-			return writeEnvelope(stdout, env)
+			return emit(env)
 		}
 		request, env, ok := decodeWorkflowReconcileBlockerInput(raw)
 		if !ok {
-			return writeEnvelope(stdout, env)
+			return emit(env)
 		}
 		if override := optionValue(args, "--feature-dir", ""); strings.TrimSpace(override) != "" {
 			request.FeatureDir = override
 		}
-		return writeEnvelope(stdout, service.ReconcileBlocker(request))
+		return emit(service.ReconcileBlocker(request))
 	case "resolve":
 		revision, env, ok := workflowRevisionOption(args, "--expected-revision", true, 0)
 		if !ok {
-			return writeEnvelope(stdout, env)
+			return emit(env)
 		}
 		env = service.Resolve(WorkflowResolveRequest{
 			FeatureDir:                 optionValue(args, "--feature-dir", ""),
@@ -734,20 +737,20 @@ func runWorkflow(args []string, stdout io.Writer) int {
 			ReopenEvidence:             optionValues(args, "--reopen-evidence"),
 			ReopenInvalidatedArtifacts: optionValues(args, "--invalidated-artifacts"),
 		})
-		return writeEnvelope(stdout, env)
+		return emit(env)
 	case "closeout":
 		revision, env, ok := workflowRevisionOption(args, "--expected-revision", true, 0)
 		if !ok {
-			return writeEnvelope(stdout, env)
+			return emit(env)
 		}
 		env = service.Closeout(WorkflowCloseoutRequest{
 			FeatureDir:       optionValue(args, "--feature-dir", ""),
 			ExpectedRevision: revision,
 			Summary:          optionValue(args, "--summary", ""),
 		})
-		return writeEnvelope(stdout, env)
+		return emit(env)
 	default:
-		return writeEnvelope(stdout, NewEnvelope("usage-error", fmt.Sprintf("unknown workflow subcommand %q", args[0])))
+		return emit(NewEnvelope("usage-error", fmt.Sprintf("unknown workflow subcommand %q", args[0])))
 	}
 }
 
@@ -1490,18 +1493,7 @@ func scopedRegistrationChangedPaths(request scopedregistration.Request) []string
 }
 
 func readScopedRegistrationInput(root, input string) ([]byte, error) {
-	input = strings.TrimSpace(input)
-	if input == "-" {
-		return io.ReadAll(os.Stdin)
-	}
-	if strings.HasPrefix(input, "@") {
-		ref := strings.TrimSpace(strings.TrimPrefix(input, "@"))
-		if ref == "" {
-			return nil, fmt.Errorf("@path must not be empty")
-		}
-		return secureProjectReadFile(root, filepath.ToSlash(ref))
-	}
-	return []byte(input), nil
+	return resolveJSONInputBytesFrom(input, root, "scoped registration", "--input-json", os.Stdin)
 }
 
 func normalizeCloseoutPath(value string) string {
@@ -1654,6 +1646,16 @@ func runtimeArgvExecutable(argv []string, currentRoot, localExecutable, processE
 	currentRoot = filepath.Clean(currentRoot)
 	if root == currentRoot || (goruntime.GOOS == "windows" && strings.EqualFold(root, currentRoot)) {
 		return localExecutable
+	}
+	// The selected root may be an alias of the actual current directory
+	// (e.g. macOS /var or a Windows junction). Keep local short argv for
+	// that same physical project; do not mistake it for a different owner.
+	if filepath.IsAbs(currentRoot) {
+		targetInfo, targetErr := os.Stat(root)
+		currentInfo, currentErr := os.Stat(currentRoot)
+		if targetErr == nil && currentErr == nil && os.SameFile(targetInfo, currentInfo) {
+			return localExecutable
+		}
 	}
 	if entrypoint := fixedProjectRuntime(root); entrypoint != "" {
 		return entrypoint
@@ -2357,7 +2359,6 @@ func capabilitySummary(id string) string {
 		return "Admit verified typed path changes against active coverage and expose recoverable closeout queue heads."
 	case "cognition.closeout.binding.v1", "cognition.closeout.binding.begin", "cognition.closeout.binding.seal", "cognition.closeout.binding.check":
 		return "Bind exact native Work, source bytes, actual owned delta, dependencies, validation observations and accepted-output versions."
-		return "Require exact pending-intent recovery before a standalone receipt or terminal workflow close."
 	case "cognition.worker-delta.v1":
 		return "Preserve versioned worker cognition candidates, submission history and exact result acceptance for leader closeout planning."
 	case "cognition.identity-repair.plan":

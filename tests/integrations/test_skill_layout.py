@@ -85,6 +85,63 @@ def test_preflight_refuses_missing_peer_claim_but_allows_explicit_switch(tmp_pat
         preflight_skill_install(tmp_path, manifest, target, ["sp-plan"], replacing_manifest=peer)
 
 
+def test_in_place_preflight_preserves_sidecars_outside_write_plan(installed_skills):
+    manifest, source, _, _ = installed_skills
+    root = manifest.project_root
+    generated = source / "sp-plan/references/rules.md"
+    generated.write_bytes(b"customized retired reference")
+    custom = source / "sp-plan/references/custom.md"
+    custom.write_bytes(b"not installed by spec-kit")
+    planned = {Path("sp-plan/SKILL.md"), Path("sp-plan/references/new.md")}
+
+    preflight_skill_install(root, manifest, source, ["sp-plan"], planned_files=planned)
+    assert generated.read_bytes() == b"customized retired reference"
+    assert custom.read_bytes() == b"not installed by spec-kit"
+
+    # An unrelated custom sidecar is safe, but a file the refresh actually
+    # writes must still be unmodified and exclusively owned.
+    with pytest.raises(ValueError, match="modified"):
+        preflight_skill_install(
+            root, manifest, source, ["sp-plan"],
+            planned_files=planned | {generated.relative_to(source)},
+        )
+    with pytest.raises(ValueError, match="untracked"):
+        preflight_skill_install(
+            root, manifest, source, ["sp-plan"],
+            planned_files=planned | {custom.relative_to(source)},
+        )
+
+
+@pytest.mark.parametrize("existing, planned, reason", [
+    ("new", "new/reference.md", "directory conflicts"),
+    ("empty-directory", "empty-directory", "file conflicts"),
+])
+def test_in_place_preflight_rejects_ancestor_conflict(installed_skills, existing, planned, reason):
+    manifest, source, _, _ = installed_skills
+    path = source / "sp-plan" / existing
+    if existing == "new":
+        path.write_bytes(b"user data")
+    else:
+        path.mkdir()
+    with pytest.raises(ValueError, match=reason):
+        preflight_skill_install(
+            manifest.project_root, manifest, source, ["sp-plan"],
+            planned_files={Path("sp-plan/SKILL.md"), Path("sp-plan") / planned},
+        )
+
+
+def test_in_place_preflight_does_not_adopt_unowned_skill(installed_skills):
+    manifest, source, _, _ = installed_skills
+    custom = source / "user-skill/references/own.md"
+    custom.parent.mkdir(parents=True)
+    custom.write_bytes(b"my skill data")
+    with pytest.raises(ValueError, match="untracked"):
+        preflight_skill_install(
+            manifest.project_root, manifest, source, ["user-skill"],
+            planned_files={Path("user-skill/SKILL.md")},
+        )
+
+
 def test_preflight_refuses_hardlink_inside_skill(tmp_path):
     manifest = IntegrationManifest("codex", tmp_path)
     asset = manifest.record_file(".agents/skills/sp-plan/SKILL.md", b"skill")

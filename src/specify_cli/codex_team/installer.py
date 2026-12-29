@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
+import logging
 from pathlib import Path
 import re
 import shutil
 from typing import Any
 
+from specify_cli.atomic_io import atomic_write_text, read_local_state_text, safe_local_state_path
 from specify_cli.launcher import (
     SpecifyLauncherSpec,
     resolve_specify_launcher_spec,
@@ -23,6 +26,8 @@ CODEX_TEAM_HELPER_FILES = (
 CODEx_TEAM_HELPER_FILES = CODEX_TEAM_HELPER_FILES
 
 CODEX_TEAM_INSTALL_STATE_FILE = ".specify/teams/install-state.json"
+_TEAM_CONFIG_PATHS = (".specify/config.json", ".codex/config.toml")
+logger = logging.getLogger(__name__)
 TEAM_NOTIFY_TOML_TOKENS = ("sp-teams", "notify-hook")
 SPECIFY_TEAMS_MCP_SERVER_NAME = "specify_teams"
 SPECIFY_TEAMS_MCP_COMMAND = "specify-teams-mcp"
@@ -63,6 +68,32 @@ def can_configure_specify_teams_mcp() -> bool:
 def codex_team_assets_for_project(project_root: Path) -> list[Path]:
     """Return the helper files that define the installed Codex team surface."""
     return [project_root / rel for rel in CODEX_TEAM_HELPER_FILES]
+
+
+def is_managed_team_config(project_root: Path, manifest, relative: str) -> bool:
+    """Recognize exact owned config bytes, including the old notify blank drift."""
+    from specify_cli.integrations.manifest import _matches_recorded_hash
+
+    expected = manifest.files.get(relative) if manifest is not None else None
+    if expected is None:
+        return False
+    try:
+        path = safe_local_state_path(project_root / relative, root=project_root)
+        if _matches_recorded_hash(path, expected):
+            return True
+        if relative == ".codex/config.toml":
+            old = read_local_state_text(path, root=project_root).replace("\r\n", "\n")
+            recovered = old.lstrip("\n")
+            # Prior refreshes only accumulated blank lines before notify. Do
+            # not adopt changes to any substantive user config or launcher.
+            if old != recovered and recovered.startswith("notify = ["):
+                return expected in {
+                    hashlib.sha256(recovered.encode("utf-8")).hexdigest(),
+                    hashlib.sha256(recovered.replace("\n", "\r\n").encode("utf-8")).hexdigest(),
+                }
+    except (OSError, ValueError):
+        pass
+    return False
 
 
 def _record_tracked_file(
@@ -129,6 +160,10 @@ def _strip_root_notify(root_lines: list[str]) -> list[str]:
             index += 1
             while bracket_depth > 0 and index < len(root_lines):
                 bracket_depth += root_lines[index].count("[") - root_lines[index].count("]")
+                index += 1
+            # The separator belongs to the replaced notify line. Otherwise
+            # each reinstall turns it into another leading empty line.
+            while index < len(root_lines) and not root_lines[index].strip():
                 index += 1
             continue
         stripped.append(line)
@@ -217,9 +252,8 @@ def _merge_codex_config_toml(
 
 
 def _restore_entry(project_root: Path, rel_path: str, content: str) -> Path:
-    path = project_root / rel_path
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(content, encoding="utf-8")
+    path = safe_local_state_path(project_root / rel_path, root=project_root)
+    atomic_write_text(path, content)
     return path
 
 
@@ -232,7 +266,7 @@ def restore_codex_team_project_configs(project_root: Path) -> list[Path]:
     payload = _load_json_object(install_state_path)
     restored: list[Path] = []
     for rel_path, content in payload.get("restore_files", {}).items():
-        if not isinstance(rel_path, str) or not isinstance(content, str):
+        if rel_path not in _TEAM_CONFIG_PATHS or not isinstance(content, str):
             continue
         restored.append(_restore_entry(project_root, rel_path, content))
     return restored
@@ -248,8 +282,37 @@ def install_codex_team_assets(
     if not integration_supports_codex_team(integration_key):
         return []
 
+    from specify_cli.integrations.manifest import _matches_recorded_hash
+
     created: list[Path] = []
+    owned = dict(manifest.files)
     restore_files: dict[str, str] = {}
+    state_path = project_root / CODEX_TEAM_INSTALL_STATE_FILE
+    # Preserve the first pre-install backup. A missing, edited or unowned
+    # backup must never be reconstructed from the already-merged config.
+    backup_writable = False
+    state_text: str | None = None
+    try:
+        state_text = read_local_state_text(state_path, root=project_root)
+    except FileNotFoundError:
+        backup_writable = CODEX_TEAM_INSTALL_STATE_FILE not in owned
+    except (OSError, ValueError):
+        pass
+    else:
+        try:
+            if CODEX_TEAM_INSTALL_STATE_FILE in owned and _matches_recorded_hash(
+                state_path, owned[CODEX_TEAM_INSTALL_STATE_FILE]
+            ):
+                stored = json.loads(state_text).get("restore_files", {})
+                if isinstance(stored, dict) and all(
+                    key in _TEAM_CONFIG_PATHS and isinstance(value, str)
+                    for key, value in stored.items()
+                ):
+                    restore_files = stored
+                    backup_writable = True
+        except (OSError, ValueError, AttributeError):
+            pass
+
     teams_mcp_supported = can_configure_specify_teams_mcp()
     launcher = resolve_specify_launcher_spec()
 
@@ -280,56 +343,72 @@ def install_codex_team_assets(
         ),
     )
 
-    specify_config_path = project_root / ".specify" / "config.json"
-    if specify_config_path.exists():
-        restore_files[".specify/config.json"] = specify_config_path.read_text(encoding="utf-8")
-        specify_config = _load_json_object(specify_config_path)
-    else:
-        specify_config = {}
-    specify_config["notify"] = _notify_json_command(launcher)
-    specify_config_text = _json_text(specify_config)
-    if ".specify/config.json" in restore_files:
-        specify_config_path.write_text(specify_config_text, encoding="utf-8")
-    else:
-        _record_tracked_file(
-            manifest,
-            created,
-            project_root,
-            ".specify/config.json",
-            specify_config_text,
-    )
+    # Merge only unmodified managed configs, keeping their manifest digest
+    # synchronized. For existing user-owned files retain the original backup
+    # without claiming the entire file as a generated asset.
+    pending_user_config_writes: list[tuple[Path, str]] = []
+    for relative in _TEAM_CONFIG_PATHS:
+        path = project_root / relative
+        try:
+            existing = read_local_state_text(path, root=project_root)
+        except FileNotFoundError:
+            existing = None
+        except (OSError, ValueError):
+            logger.warning("Preserved unreadable team configuration: %s", relative)
+            continue
+        if relative in owned and existing is not None:
+            if not is_managed_team_config(project_root, manifest, relative):
+                logger.warning("Preserved modified team configuration: %s", relative)
+                continue
+        if relative == ".specify/config.json":
+            try:
+                payload = json.loads(existing) if existing is not None else {}
+                if not isinstance(payload, dict):
+                    raise ValueError("configuration must be a JSON object")
+            except ValueError:
+                logger.warning("Preserved invalid team configuration: %s", relative)
+                continue
+            payload["notify"] = _notify_json_command(launcher)
+            rendered = _json_text(payload)
+        else:
+            codex_text = existing or ""
+            if relative in owned:
+                # Newly generated managed config has no leading blank lines;
+                # exact known legacy drift was checked against its digest above.
+                codex_text = codex_text.lstrip("\r\n")
+            rendered = _merge_codex_config_toml(
+                codex_text,
+                launcher=launcher,
+                include_teams_mcp=teams_mcp_supported,
+            )
+        if relative in owned or existing is None:
+            if existing != rendered:
+                _record_tracked_file(manifest, created, project_root, relative, rendered)
+        elif existing != rendered:
+            if not backup_writable:
+                logger.warning("Preserved team configuration without a trusted backup: %s", relative)
+                continue
+            # Once merged, an untracked config still belongs to the user.
+            # Only retry an interrupted initial merge when its original bytes
+            # are unchanged; never treat a previous backup as write ownership.
+            if relative in restore_files and existing != restore_files[relative]:
+                logger.warning("Preserved user-owned team configuration: %s", relative)
+                continue
+            restore_files.setdefault(relative, existing)
+            pending_user_config_writes.append((path, rendered))
 
-    codex_config_path = project_root / ".codex" / "config.toml"
-    if codex_config_path.exists():
-        restore_files[".codex/config.toml"] = codex_config_path.read_text(encoding="utf-8")
-        existing_codex_config = restore_files[".codex/config.toml"]
-    else:
-        existing_codex_config = ""
-    codex_config_text = _merge_codex_config_toml(
-        existing_codex_config,
-        launcher=launcher,
-        include_teams_mcp=teams_mcp_supported,
-    )
-    if ".codex/config.toml" in restore_files:
-        codex_config_path.write_text(codex_config_text, encoding="utf-8")
-    else:
-        codex_config_path.parent.mkdir(parents=True, exist_ok=True)
-        _record_tracked_file(
-            manifest,
-            created,
-            project_root,
-            ".codex/config.toml",
-            codex_config_text,
-        )
-
-    if restore_files:
-        _record_tracked_file(
-            manifest,
-            created,
-            project_root,
-            CODEX_TEAM_INSTALL_STATE_FILE,
-            _json_text({"restore_files": restore_files}),
-        )
+    if restore_files and backup_writable:
+        rendered_state = _json_text({"restore_files": restore_files})
+        if state_text != rendered_state:
+            _record_tracked_file(
+                manifest,
+                created,
+                project_root,
+                CODEX_TEAM_INSTALL_STATE_FILE,
+                rendered_state,
+            )
+    for path, rendered in pending_user_config_writes:
+        atomic_write_text(path, rendered)
 
     return created
 

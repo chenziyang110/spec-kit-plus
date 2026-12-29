@@ -434,7 +434,8 @@ func (service *WorkflowService) CompleteStage(request WorkflowCompleteStageReque
 			env.Data["cognition_closeout"] = mutationCognitionStatus(feature.Abs)
 			env.Data["validated_path"] = filepath.ToSlash(filepath.Join(feature.Rel, mutationCognitionReceiptFileName))
 			env.Blockers = []any{err.Error()}
-			env.NextArgv = []string{"specify-runtime", "cognition", "mutation-receipt", "--workflow", workflow, "--feature-dir", feature.Rel, "--result-state", "ready", "--reason", "<after-update-or-mark-dirty>", "--format", "json"}
+			env.NextArgv = mutationCognitionRecoveryArgv(feature.Abs, workflow, nil)
+			env.ShowArgv = workflowShowArgv(feature)
 			addWorkflowStateData(&env, state)
 			return env
 		}

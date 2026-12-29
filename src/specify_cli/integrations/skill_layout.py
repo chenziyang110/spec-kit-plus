@@ -89,18 +89,39 @@ def _manifest_assets(manifest: IntegrationManifest, root: Path) -> dict[str, str
     return {_path_key(root / relative): digest for relative, digest in manifest.files.items()}
 
 
-def _check_owned_tree(path: Path, root: Path, owners: list[dict[str, str]]) -> None:
+def _check_owned_tree(
+    path: Path,
+    root: Path,
+    owners: list[dict[str, str]],
+    *,
+    planned_files: set[Path] | None = None,
+    planned_parents: set[Path] | None = None,
+) -> None:
     for child in sorted(path.iterdir()):
         safe_local_state_path(child, root=root)
         metadata = child.lstat()
         key = _path_key(child)
         expected = [owner[key] for owner in owners if key in owner]
-        if stat.S_ISDIR(metadata.st_mode) and not expected:
-            _check_owned_tree(child, root, owners)
-            continue
         relative = child.relative_to(root)
+        alias = Path(os.fspath(child).casefold())
+        if stat.S_ISDIR(metadata.st_mode):
+            if planned_files is not None and alias in planned_files:
+                raise ValueError(f"Skill file conflicts with an existing directory: {relative}")
+            if not expected:
+                _check_owned_tree(
+                    child, root, owners,
+                    planned_files=planned_files, planned_parents=planned_parents,
+                )
+                continue
         if not stat.S_ISREG(metadata.st_mode) or metadata.st_nlink != 1:
             raise ValueError(f"Skill layout requires a regular, unlinked file: {relative}")
+        if planned_parents is not None and alias in planned_parents:
+            raise ValueError(f"Skill directory conflicts with an existing file: {relative}")
+        if planned_files is not None and alias not in planned_files:
+            # The current integration owns this skill directory, but will not
+            # overwrite this sidecar. Retired, modified and user-added files
+            # can coexist with an update; cleanup still checks their hashes.
+            continue
         if not expected:
             raise ValueError(f"Skill layout would overwrite an untracked file: {relative}")
         if any(not _matches_recorded_hash(child, digest) for digest in set(expected)):
@@ -115,6 +136,7 @@ def preflight_skill_install(
     *,
     replacing_manifest: IntegrationManifest | None = None,
     optional_roots: Iterable[str] = (),
+    planned_files: Iterable[Path] | None = None,
 ) -> dict[str, str]:
     """Check each planned skill and all of its sidecars before installation.
 
@@ -122,7 +144,10 @@ def preflight_skill_install(
     outgoing manifest, whose files still have to match their recorded hashes.
     Return local conflicts for optional roots instead of authorizing writes
     there. Required roots, the destination itself, and manifest errors still
-    fail closed. Layout writers should hold the project lock across both steps.
+    fail closed. Within an already-owned skill, an ordinary in-place refresh
+    may supply the exact planned files (relative to skills_dir) to preserve
+    unrelated sidecars. Switches, migrations and alternate layouts remain
+    strict. Layout writers should hold the project lock across both steps.
     """
     root = safe_local_state_path(project_root)
     directories = _planned_directories(root, skills_dir, planned_roots)
@@ -140,6 +165,20 @@ def preflight_skill_install(
     # them as the same skill even when the manifest spelling differs.
     peer_paths = [(Path(peer), Path(peer.casefold())) for peer in sorted(peers)]
     optional = set(optional_roots)
+    write_targets: set[Path] | None = None
+    write_parents: set[Path] = set()
+    if planned_files is not None and replacing_manifest is None:
+        write_targets = set()
+        destination_alias = Path(os.fspath(safe_local_state_path(skills_dir, root=root)).casefold())
+        for relative in planned_files:
+            if (
+                relative.is_absolute() or len(relative.parts) < 2
+                or any(part in {"", ".", ".."} or ":" in part for part in relative.parts)
+            ):
+                raise ValueError(f"Invalid planned skill file: {relative}")
+            target = destination_alias / Path(os.fspath(relative).casefold())
+            write_targets.add(target)
+            write_parents.update(parent for parent in target.parents if parent.is_relative_to(destination_alias))
     blocked: dict[str, str] = {}
     for directory in directories:
         directory_alias = Path(os.fspath(directory).casefold())
@@ -149,7 +188,15 @@ def preflight_skill_install(
                     relative = claimed.relative_to(root)
                     raise ValueError(f"Skill layout conflicts with another integration's file: {relative}")
             if _directory(directory, root):
-                _check_owned_tree(directory, root, owners)
+                # A manifest claim beneath this directory distinguishes a
+                # managed skill from a same-named, entirely user-owned one.
+                prefix = _path_key(directory) + os.sep
+                owned = any(key.startswith(prefix) for key in owners[0])
+                _check_owned_tree(
+                    directory, root, owners,
+                    planned_files=write_targets if owned else None,
+                    planned_parents=write_parents if owned else None,
+                )
         except ValueError as exc:
             if directory.name not in optional:
                 raise SkillInstallConflict(str(exc)) from exc

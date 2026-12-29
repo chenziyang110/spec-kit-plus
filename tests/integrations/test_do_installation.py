@@ -256,7 +256,7 @@ def test_real_init_installs_do_and_shared_playbook_schemas(profile, prefix, scri
     definition["steps"][0]["argv"] = ["invented-process"]
     assert not start_validator.is_valid({"definition": definition, "agent_id": "agent", "adapter_id": "adapter"})
     manifest = IntegrationManifest.load("codex", project)
-    relative = f".codex/skills/{prefix}-do/SKILL.md"
+    relative = f".agents/skills/{prefix}-do/SKILL.md"
     assert relative in manifest.files
     assert_do_runtime_binding(project, (project / relative).read_text(encoding="utf-8"))
     assert not (project / ".specify/do").exists()
@@ -271,7 +271,7 @@ def test_real_init_additive_profiles_preserve_do_edits_and_local_methods(first, 
     monkeypatch.chdir(project)
     run_init(first, "sh")
     name = "sp-do" if first == "classic" else "spx-do"
-    entry = project / ".codex/skills" / name / "SKILL.md"
+    entry = project / ".agents/skills" / name / "SKILL.md"
     reference = entry.parent / "references/operation-contract.md"
     preserved = {
         entry: entry.read_bytes() + b"\n<!-- user-owned operation note -->\n",
@@ -287,7 +287,7 @@ def test_real_init_additive_profiles_preserve_do_edits_and_local_methods(first, 
     assert {path: path.read_bytes() for path in preserved} == preserved
     manifest = IntegrationManifest.load("codex", project)
     for name in ("sp-do", "spx-do"):
-        assert f".codex/skills/{name}/SKILL.md" in manifest.files
+        assert f".agents/skills/{name}/SKILL.md" in manifest.files
     config = json.loads((project / ".specify/init-options.json").read_text(encoding="utf-8"))
     assert config["installed_workflow_profiles"] == [first, second]
     for manifest_key in ("codex", "speckit"):

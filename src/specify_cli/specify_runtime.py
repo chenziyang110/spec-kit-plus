@@ -1662,6 +1662,9 @@ def _build_from_source(source_dir: Path, dest: Path) -> Path:
     result = subprocess.run(
         ["go", "build", "-o", str(dest), "."],
         cwd=source_dir,
+        # Match released runtime binaries: sqlite and the runtime are pure
+        # Go, so native C toolchains must not alter the fallback artifact.
+        env={**os.environ, "CGO_ENABLED": "0"},
         capture_output=True,
         check=False,
         encoding="utf-8",
