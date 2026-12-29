@@ -3,9 +3,11 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -168,11 +170,77 @@ func TestDoIncrementalCarryReceiptTamperAndVerifiedChain(t *testing.T) {
 	if len(session.Attempts) != 2 || session.Attempts[0].DefinitionEpoch != 1 || session.Attempts[1].DefinitionEpoch != 1 {
 		t.Fatal("carrying evidence copied or replayed original attempts")
 	}
-	// Inputs refuse forged empty recovery and runtime-owned receipts.
-	raw, _ := json.Marshal(map[string]any{"expected_revision": session.Revision, "recovery": map[string]any{}, "replan": input.Replan})
-	var decoded doResumeInput
-	if err := doReadInput(string(raw), &decoded); err == nil || !strings.Contains(err.Error(), "fabricate") {
-		t.Fatalf("%v", err)
+	// Explicit empty/null values are not omission. The public schema and
+	// decoder must reject fabricated recovery and caller-authored receipts
+	// without touching any of the already verified observation history.
+	sessionDir := filepath.Join(root, ".specify", "do", "sessions", session.ID)
+	before := doFastTree(t, sessionDir)
+	for _, test := range []struct {
+		name, keyword string
+		fields        map[string]any
+		pointers      []string
+	}{
+		{"empty-recovery", "not", map[string]any{"recovery": map[string]any{}}, []string{"/recovery"}},
+		{"null-recovery", "not", map[string]any{"recovery": nil}, []string{"/recovery"}},
+		{"empty-attempt", "not", map[string]any{"attempt_id": ""}, []string{"/attempt_id"}},
+		{"uppercase-recovery", "not", map[string]any{"Recovery": map[string]any{}}, []string{"/Recovery"}},
+		{"uppercase-attempt", "not", map[string]any{"Attempt_ID": ""}, []string{"/Attempt_ID"}},
+		{"both", "not", map[string]any{"recovery": map[string]any{}, "attempt_id": "never-attempted"}, []string{"/recovery", "/attempt_id"}},
+		{"forged-carry-receipt", "additionalProperties", nil, []string{"/replan/retained_attempts"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			replan := map[string]any{
+				"mode": "unstarted", "retain_verified": true,
+				"request_id": "reject-" + test.name, "definition": session.Definition,
+			}
+			if test.name == "forged-carry-receipt" {
+				replan["retained_attempts"] = session.DefinitionHistory[2].RetainedAttempts
+			}
+			payload := map[string]any{"expected_revision": session.Revision, "replan": replan}
+			for key, value := range test.fields {
+				payload[key] = value
+			}
+			raw, err := json.Marshal(payload)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var decoded doResumeInput
+			var inputError *playbookJSONInputError
+			err = doReadInput(string(raw), &decoded)
+			if !errors.As(err, &inputError) || len(inputError.Issues) != len(test.pointers) {
+				t.Fatalf("expected exact rejected field diagnostics: %v", err)
+			}
+			if test.keyword == "not" && !strings.Contains(err.Error(), "fabricate") {
+				t.Fatalf("the rejection lost the recovery constraint: %v", err)
+			}
+			for i, pointer := range test.pointers {
+				if issue := inputError.Issues[i]; issue.InstancePath != pointer || issue.Keyword != test.keyword {
+					t.Fatalf("wrong field diagnostic: %+v", issue)
+				}
+			}
+			var out bytes.Buffer
+			code := runDo([]string{"resume", session.ID, "--project-root", root, "--input-json", string(raw), "--format", "json"}, &out)
+			var env Envelope
+			if err := json.Unmarshal(out.Bytes(), &env); err != nil || code != 10 || env.Status != "blocked" {
+				t.Fatalf("forged request was not rejected: %d %s", code, out.String())
+			}
+			issues, ok := env.Data["validation_errors"].([]any)
+			if !ok || len(issues) != len(test.pointers) {
+				t.Fatalf("missing actionable CLI diagnostics: %s", out.String())
+			}
+			for i, pointer := range test.pointers {
+				issue, _ := issues[i].(map[string]any)
+				if issue["instance_path"] != pointer || issue["keyword"] != test.keyword {
+					t.Fatalf("wrong CLI diagnostic: %+v", issue)
+				}
+			}
+			if strings.Contains(out.String(), "never-attempted") {
+				t.Fatal("diagnostic disclosed an untrusted submitted value")
+			}
+			if after := doFastTree(t, sessionDir); !reflect.DeepEqual(before, after) {
+				t.Fatalf("rejected input changed preserved session evidence: %v", doFastTreeChanges(before, after))
+			}
+		})
 	}
 }
 

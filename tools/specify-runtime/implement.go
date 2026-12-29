@@ -1943,6 +1943,10 @@ func implementFingerprintIncludesPath(rootAbs, featureAbs, rel string, scope imp
 		"implementation-handoff.json": true, "review-state.json": true, "implementation-summary.md": true,
 		"human-acceptance.json": true, "workflow.json": true, "workflow-state.md": true,
 		"implementation-review/validation-runs.json": true,
+		// This exact feature-root receipt is produced by the bound cognition
+		// closeout itself and verified separately by requireMutationCognitionReceipt.
+		// Including it here makes publishing the proof invalidate its source snapshot.
+		mutationCognitionReceiptFileName: true,
 	}
 	excludedPrefixes := []string{"review-evidence/", "review-results/", "review-history/", "implementation-review/deferrals/", "implementation-review/review-snapshots/", "implementation-review/validation-evidence/"}
 	path := rel

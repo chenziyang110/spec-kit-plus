@@ -246,6 +246,7 @@ func TestReviewPrepareQuarantinesLegacyStateWithoutManifestAndAutoRestarts(t *te
 	}
 	writeTextFile(t, productPath, "after legacy Review drift\n")
 	currentFingerprint := sourceTreeFingerprint(projectRoot, featureDir)
+	legacyDigest := optionalFileSHA256(statePath)
 
 	out.Reset()
 	if code := runReview(prepareArgs, &out); code != 10 {
@@ -255,13 +256,21 @@ func TestReviewPrepareQuarantinesLegacyStateWithoutManifestAndAutoRestarts(t *te
 	if recovery.Data["recovery_owner"] != "review" || recovery.Data["recovery_reason"] != "legacy-snapshot-quarantine" {
 		t.Fatalf("legacy state recovery metadata = %#v", recovery.Data)
 	}
-	if len(recovery.NextArgv) < 1 || !equalStringSlices(recovery.NextArgv[1:], []string{"review", "prepare", "--feature-dir", featureRel, "--expected-revision", "4", "--restart-stale", "--format", "json"}) {
-		t.Fatalf("legacy state recovery next argv = %#v", recovery.NextArgv)
+	wantNext := []string{"review", "prepare", "--feature-dir", featureRel, "--expected-revision", "4", "--restart-stale", "--format", "json", "--project-root", projectRoot}
+	if len(recovery.NextArgv) < 1 || !equalStringSlices(recovery.NextArgv[1:], wantNext) {
+		t.Fatalf("legacy state recovery next argv = %#v, want %#v", recovery.NextArgv, wantNext)
+	}
+	if legacyDigest == "" || optionalFileSHA256(statePath) != legacyDigest {
+		t.Fatal("blocked prepare changed the legacy Review state")
 	}
 
 	out.Reset()
-	if code := runReview(append(append([]string{}, prepareArgs...), "--restart-stale"), &out); code != 0 {
-		t.Fatalf("legacy state quarantine restart exit=%d output=%s", code, out.String())
+	var stderr bytes.Buffer
+	if code := Run(recovery.NextArgv[1:], &out, &stderr, "test"); code != 0 {
+		t.Fatalf("legacy state quarantine restart exit=%d output=%s stderr=%s", code, out.String(), stderr.String())
+	}
+	if optionalFileSHA256(filepath.Join(featureDir, "review-history", "review-state-"+legacyDigest+".json")) != legacyDigest {
+		t.Fatal("recovery did not archive the original Review state intact")
 	}
 	restarted := readReviewAcceptJSON(t, statePath)
 	source := restarted["source"].(map[string]any)

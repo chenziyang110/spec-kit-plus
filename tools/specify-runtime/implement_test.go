@@ -349,24 +349,8 @@ func TestImplementResumeAuditAndCloseoutBlockWhenEvidenceIsMissing(t *testing.T)
 func TestImplementCloseoutWritesSummaryAndHandoffWhenAuditIsTrusted(t *testing.T) {
 	project, feature, rel := newImplementFeatureProject(t)
 	withImplementCwd(t, project)
-	writeImplementJSONFile(t, filepath.Join(feature, "worker-results", "T001.json"), map[string]any{
-		"task_id": "T001", "status": "success",
-		"validation_results": []any{map[string]any{"command": "pytest -q", "status": "passed"}},
-		"summary":            "Implemented task",
-	})
-	writeImplementJSONFile(t, filepath.Join(feature, "implementation-review", "tasks", "T001.json"), map[string]any{
-		"version": 1, "task_id": "T001", "status": "accepted", "blockers": []any{}, "changed_paths": []any{"src/product.txt"},
-	})
+	prepareTrustedImplementCloseout(t, project, feature, rel)
 	var stdout bytes.Buffer
-	if exit := runImplement([]string{"validation-start", "--feature-dir", rel, "--stage", "implement", "--purpose", "convergence", "--command", "pytest -q", "--task-id", "T001"}, &stdout); exit != 0 {
-		t.Fatalf("validation start failed: %d %s", exit, stdout.String())
-	}
-	stdout.Reset()
-	if exit := runImplement([]string{"validation-finish", "--feature-dir", rel, "--run-id", "V1", "--status", "passed", "--evidence-ref", "implementation-review/validation-evidence/V1.txt", "--summary", "passed"}, &stdout); exit != 0 {
-		t.Fatalf("validation finish failed: %d %s", exit, stdout.String())
-	}
-
-	stdout.Reset()
 	exit := runImplement([]string{"closeout", "--feature-dir", rel}, &stdout)
 	if exit != 0 {
 		t.Fatalf("closeout exit=%d output=%s", exit, stdout.String())
@@ -398,28 +382,67 @@ func TestImplementCloseoutWritesSummaryAndHandoffWhenAuditIsTrusted(t *testing.T
 	} else if validation, ok := full["artifact_validation"].(map[string]any); !ok || validation["status"] != "ok" {
 		t.Fatalf("full closeout omitted Go-native artifact validation: %#v", full)
 	}
+
+	// Publishing the owner-controlled receipt must leave source identity stable;
+	// changing its independent proof digest must nevertheless block terminal use.
+	receiptPath := mutationCognitionReceiptPath(feature)
+	receiptRaw, err := os.ReadFile(receiptPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fingerprint := implementSnapshotSHA256(project, feature)
+	receipt := readImplementJSONFile(t, receiptPath)
+	proof, ok := receipt["strong_binding"].(map[string]any)
+	if !ok {
+		t.Fatal("native closeout did not publish its strong proof")
+	}
+	if digest, _ := proof["sha256"].(string); len(digest) != 64 || digest == strings.Repeat("0", 64) {
+		t.Fatalf("invalid original embedded proof SHA: %q", digest)
+	}
+	proof["sha256"] = strings.Repeat("0", 64)
+	writeImplementJSONFile(t, receiptPath, receipt)
+	if got := implementSnapshotSHA256(project, feature); got != fingerprint {
+		t.Fatalf("runtime receipt altered product fingerprint: %s != %s", got, fingerprint)
+	}
+	if err := requireMutationCognitionReceipt(feature, "sp-implement"); err == nil || !strings.Contains(err.Error(), "strong_binding_receipt_version_changed") {
+		t.Fatalf("tampered independent receipt must block: %v", err)
+	}
+	if err := os.WriteFile(receiptPath, receiptRaw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := requireMutationCognitionReceipt(feature, "sp-implement"); err != nil {
+		t.Fatalf("restored exact receipt must remain valid: %v", err)
+	}
+	productPath := filepath.Join(project, "src", "product.txt")
+	productRaw, err := os.ReadFile(productPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeTextFile(t, productPath, "changed after native convergence\n")
+	if implementSnapshotSHA256(project, feature) == fingerprint {
+		t.Fatal("product source drift failed to change the fingerprint")
+	}
+	if err := requireMutationCognitionReceipt(feature, "sp-implement"); err == nil || !strings.Contains(err.Error(), "strong_binding_stale") {
+		t.Fatalf("product source drift must block stale proof: %v", err)
+	}
+	if err := os.WriteFile(productPath, productRaw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := requireMutationCognitionReceipt(feature, "sp-implement"); err != nil {
+		t.Fatalf("exact restored product should remain valid: %v", err)
+	}
+	// The exclusion is only the exact feature-root receipt, not nested same-name input.
+	writeTextFile(t, filepath.Join(feature, "fixture-input", mutationCognitionReceiptFileName), "nested product input\n")
+	if got := implementSnapshotSHA256(project, feature); got == fingerprint {
+		t.Fatal("nested same-name input failed to invalidate source fingerprint")
+	}
 }
 
 func TestImplementCloseoutFreezesCanonicalReviewContractForPrepare(t *testing.T) {
 	project, feature, rel := newImplementFeatureProject(t)
 	withImplementCwd(t, project)
-	writeImplementJSONFile(t, filepath.Join(feature, "worker-results", "T001.json"), map[string]any{
-		"task_id": "T001", "status": "success",
-		"validation_results": []any{map[string]any{"command": "pytest -q", "status": "passed"}},
-		"summary":            "Implemented task",
-	})
-	writeImplementJSONFile(t, filepath.Join(feature, "implementation-review", "tasks", "T001.json"), map[string]any{
-		"version": 1, "task_id": "T001", "status": "accepted", "blockers": []any{}, "changed_paths": []any{"src/product.txt"},
-	})
+	prepareTrustedImplementCloseout(t, project, feature, rel)
 	var stdout bytes.Buffer
-	if exit := runImplement([]string{"validation-start", "--feature-dir", rel, "--stage", "implement", "--purpose", "convergence", "--command", "pytest -q", "--task-id", "T001"}, &stdout); exit != 0 {
-		t.Fatalf("validation-start exit=%d output=%s", exit, stdout.String())
-	}
-	stdout.Reset()
-	if exit := runImplement([]string{"validation-finish", "--feature-dir", rel, "--run-id", "V1", "--status", "passed", "--evidence-ref", "implementation-review/validation-evidence/V1.txt", "--summary", "Implement convergence passed."}, &stdout); exit != 0 {
-		t.Fatalf("validation-finish exit=%d output=%s", exit, stdout.String())
-	}
-	stdout.Reset()
 	if exit := runImplement([]string{"closeout", "--feature-dir", rel}, &stdout); exit != 0 {
 		t.Fatalf("closeout exit=%d output=%s", exit, stdout.String())
 	}
@@ -788,33 +811,16 @@ func writeSnapshotLifecycle(t *testing.T, feature, taskID string, changedPaths [
 func TestImplementFrozenHandoffPreventsConvergenceRetryButAllowsDelivery(t *testing.T) {
 	project, feature, rel := newImplementFeatureProject(t)
 	withImplementCwd(t, project)
-	writeTextFile(t, filepath.Join(project, "src", "product.txt"), "before\n")
-	writeImplementJSONFile(t, filepath.Join(feature, "worker-results", "T001.json"), map[string]any{
-		"task_id": "T001", "status": "success",
-		"validation_results": []any{map[string]any{"command": "pytest -q", "status": "passed"}},
-		"summary":            "Implemented task",
-	})
-	writeImplementJSONFile(t, filepath.Join(feature, "implementation-review", "tasks", "T001.json"), map[string]any{
-		"version": 1, "task_id": "T001", "status": "accepted", "blockers": []any{}, "changed_paths": []any{"src/product.txt"},
-	})
-	convergence, err := reserveImplementValidationEpoch(project, feature, "implement", "convergence", implementSnapshotSHA256(project, feature), []string{"pytest -q"}, []string{"T001"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := completeImplementValidationEpoch(project, feature, implementValidationFinishRequest{
-		RunID: convergence["run_id"].(string), Status: "passed",
-		EvidenceRefs: []string{"implementation-review/validation-evidence/V1.txt"},
-		Summary:      "Implement convergence passed.",
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if exit := runImplement([]string{"closeout", "--feature-dir", rel}, &bytes.Buffer{}); exit != 0 {
-		t.Fatalf("closeout exit=%d", exit)
+	prepareTrustedImplementCloseout(t, project, feature, rel)
+
+	var stdout bytes.Buffer
+	if exit := runImplement([]string{"closeout", "--feature-dir", rel}, &stdout); exit != 0 {
+		t.Fatalf("closeout exit=%d output=%s", exit, stdout.String())
 	}
 
 	writeTextFile(t, filepath.Join(project, "src", "product.txt"), "after review-owned repair\n")
 	repairedFingerprint := implementSnapshotSHA256(project, feature)
-	if _, err := reserveImplementValidationEpoch(project, feature, "implement", "convergence", repairedFingerprint, []string{"pytest -q"}, []string{"T001"}); err == nil || !strings.Contains(err.Error(), "immutable") {
+	if _, err := reserveImplementValidationEpoch(project, feature, "implement", "convergence", repairedFingerprint, []string{implementFixtureCheck}, []string{"T001"}); err == nil || !strings.Contains(err.Error(), "immutable") {
 		t.Fatalf("expected frozen convergence retry to fail, err=%v", err)
 	}
 
@@ -829,7 +835,7 @@ func TestImplementFrozenHandoffPreventsConvergenceRetryButAllowsDelivery(t *test
 	if decision["action"] != "open_logical_gate" || decision["next_attempt_id"] != "V2-A1" {
 		t.Fatalf("delivery decision = %#v", decision)
 	}
-	delivery, err := reserveImplementValidationEpoch(project, feature, "review", "delivery", repairedFingerprint, []string{"pytest -q"}, []string{"T001"})
+	delivery, err := reserveImplementValidationEpoch(project, feature, "review", "delivery", repairedFingerprint, []string{implementFixtureCheck}, []string{"T001"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -841,28 +847,11 @@ func TestImplementFrozenHandoffPreventsConvergenceRetryButAllowsDelivery(t *test
 func TestImplementFrozenHandoffDoesNotBlockReopenedImplementRevision(t *testing.T) {
 	project, feature, rel := newImplementFeatureProject(t)
 	withImplementCwd(t, project)
-	writeTextFile(t, filepath.Join(project, "src", "product.txt"), "before\n")
-	writeImplementJSONFile(t, filepath.Join(feature, "worker-results", "T001.json"), map[string]any{
-		"task_id": "T001", "status": "success",
-		"validation_results": []any{map[string]any{"command": "pytest -q", "status": "passed"}},
-		"summary":            "Implemented task",
-	})
-	writeImplementJSONFile(t, filepath.Join(feature, "implementation-review", "tasks", "T001.json"), map[string]any{
-		"version": 1, "task_id": "T001", "status": "accepted", "blockers": []any{}, "changed_paths": []any{"src/product.txt"},
-	})
-	convergence, err := reserveImplementValidationEpoch(project, feature, "implement", "convergence", implementSnapshotSHA256(project, feature), []string{"pytest -q"}, []string{"T001"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := completeImplementValidationEpoch(project, feature, implementValidationFinishRequest{
-		RunID: convergence["run_id"].(string), Status: "passed",
-		EvidenceRefs: []string{"implementation-review/validation-evidence/V1.txt"},
-		Summary:      "Implement convergence passed.",
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if exit := runImplement([]string{"closeout", "--feature-dir", rel}, &bytes.Buffer{}); exit != 0 {
-		t.Fatalf("closeout exit=%d", exit)
+	prepareTrustedImplementCloseout(t, project, feature, rel)
+
+	var stdout bytes.Buffer
+	if exit := runImplement([]string{"closeout", "--feature-dir", rel}, &stdout); exit != 0 {
+		t.Fatalf("closeout exit=%d output=%s", exit, stdout.String())
 	}
 
 	workflow := readImplementJSONFile(t, filepath.Join(feature, "workflow.json"))
@@ -871,7 +860,7 @@ func TestImplementFrozenHandoffDoesNotBlockReopenedImplementRevision(t *testing.
 
 	writeTextFile(t, filepath.Join(project, "src", "product.txt"), "after reopen\n")
 	reopenedFingerprint := implementSnapshotSHA256(project, feature)
-	if _, err := reserveImplementValidationEpoch(project, feature, "implement", "convergence", reopenedFingerprint, []string{"pytest -q"}, []string{"T001"}); err != nil {
+	if _, err := reserveImplementValidationEpoch(project, feature, "implement", "convergence", reopenedFingerprint, []string{implementFixtureCheck}, []string{"T001"}); err != nil {
 		t.Fatalf("stale handoff should not freeze reopened implement revision: %v", err)
 	}
 }

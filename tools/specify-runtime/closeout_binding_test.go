@@ -271,6 +271,16 @@ func TestR3ImplementActualTerminalNativeValidationAndAcceptedVersion(t *testing.
 	if err := r3Check(root, binding); err != nil {
 		t.Fatalf("handoff weakened source proof: %v", err)
 	}
+	receipt, err := loadMutationCognitionReceipt(feature)
+	if err != nil || receipt == nil || receipt.StrongBinding == nil {
+		t.Fatalf("missing bound Implement receipt: %v", err)
+	}
+	// Keep the original binding ID and digest. The embedded proof must also
+	// match the sealed bytes, independently of the product fingerprint.
+	receipt.StrongBinding.OwnedDelta = []string{"src/unverified.txt"}
+	if ok, reason := mutationCognitionReceiptResultGateReason(feature, receipt); ok || reason != "strong_binding_receipt_version_changed" {
+		t.Fatalf("modified receipt payload not detected: allowed=%v reason=%q", ok, reason)
+	}
 	mustWriteScriptDomainTest(t, dependency, "modified input\n")
 	if err := r3Check(root, binding); err == nil {
 		t.Fatal("nested read dependency drift retained strong Implement binding")

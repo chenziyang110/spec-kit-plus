@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -343,11 +344,33 @@ func TestUnifiedTaskControlPlaneOwnsAuthoringAndLifecycle(t *testing.T) {
 	assertTaskRuntimeCommandOK(t, []string{"implement", "task-start", "--feature-dir", featureRef, "--task-id", "T001", "--execution-mode", "delegated", "--packet-ref", packetRef, "--format", "json"})
 	mustWriteScriptDomainTest(t, filepath.Join(root, "src", "runtime.go"), "package runtime\n")
 	mustWriteScriptDomainTest(t, filepath.Join(root, "tests", "pause_metadata_test.go"), "package tests\n")
+	// A rejected submission is retained for cognition accounting, never as
+	// the task's current result or its acceptance evidence.
+	resultPath := filepath.Join(feature, "worker-results", "T001.json")
+	var rejections []any
+	assertRejected := func(input, reason string) {
+		t.Helper()
+		lifecycle := readImplementJSONFile(t, filepath.Join(feature, "implementation-review", "tasks", "T001.json"))
+		if lifecycle["status"] != "in_progress" || intFromAny(lifecycle["revision"]) != 1 || lifecycle["result_ref"] != nil || len(listValue(lifecycle["validation"])) != 0 {
+			t.Fatalf("rejection promoted the task or its evidence: %#v", lifecycle)
+		}
+		stored := readWorkerStored(t, resultPath)
+		history := listValue(stored["submission_history"])
+		if _, bound := stored["cognition_result_binding"]; bound || stored["status"] != "pending" || stored["validation_results"] != nil || len(history) != len(rejections)+1 {
+			t.Fatalf("rejection must preserve only pending audit history: %#v", stored)
+		}
+		row := requireObjectValue(t, history[len(rejections)])
+		if row["status"] != "rejected" || row["result_json"] != input || !strings.Contains(stringValue(row["rejection_reason"]), reason) {
+			t.Fatalf("missing rejected input or cause: %#v", row)
+		}
+		rejections = append(rejections, row)
+	}
 	unamendedResult := `{"task_id":"T001","status":"success","changed_files":["src/runtime.go","tests/pause_metadata_test.go"],"validation_results":[{"command":"gofmt check","status":"passed","output":"PASS"}],"blockers":[],"suggested_recovery_actions":[]}`
 	exit, rejected := runTaskRuntimeCommand(t, []string{"implement", "result-merge", "--feature-dir", featureRef, "--task-id", "T001", "--result-json", unamendedResult, "--format", "json"})
 	if exit == 0 || rejected.Status != "blocked" || !strings.Contains(rejected.Summary, "changed_files outside expected_write_scope") {
-		t.Fatalf("unamended companion file should block before result persistence: exit=%d env=%#v", exit, rejected)
+		t.Fatalf("unamended companion file should block result promotion: exit=%d env=%#v", exit, rejected)
 	}
+	assertRejected(unamendedResult, "changed_files outside expected_write_scope")
 	recovery := requireObject(t, rejected.Data, "resolution_action")
 	if recovery["owner"] != "agent" || recovery["human_action_required"] != false || recovery["packet_bound"] != true {
 		t.Fatalf("result scope recovery = %#v", recovery)
@@ -375,29 +398,30 @@ func TestUnifiedTaskControlPlaneOwnsAuthoringAndLifecycle(t *testing.T) {
 	incompleteResult := `{"task_id":"T001","status":"success","changed_files":["src/runtime.go"],"validation_results":[{"command":"go test ./...","status":"passed","output":"PASS"}],"blockers":[],"suggested_recovery_actions":[]}`
 	exit, rejected = runTaskRuntimeCommand(t, []string{"implement", "result-merge", "--feature-dir", featureRef, "--task-id", "T001", "--result-json", incompleteResult, "--format", "json"})
 	if exit == 0 || rejected.Status != "blocked" || !strings.Contains(rejected.Summary, "gofmt check") {
-		t.Fatalf("incomplete success result should fail before mutation: exit=%d env=%#v", exit, rejected)
+		t.Fatalf("incomplete success result should fail before promotion: exit=%d env=%#v", exit, rejected)
 	}
-	lifecycle := readImplementJSONFile(t, filepath.Join(feature, "implementation-review", "tasks", "T001.json"))
-	if lifecycle["status"] != "in_progress" || intFromAny(lifecycle["revision"]) != 1 {
-		t.Fatalf("rejected success result mutated lifecycle: %#v", lifecycle)
-	}
-	if _, err := os.Stat(filepath.Join(feature, "worker-results", "T001.json")); !os.IsNotExist(err) {
-		t.Fatalf("rejected success result persisted a worker result: %v", err)
-	}
+	assertRejected(incompleteResult, "gofmt check")
 	failedFollowup := `{"task_id":"T001","status":"success","changed_files":["src/runtime.go"],"validation_results":[{"command":"gofmt check","status":"passed","output":"PASS"},{"kind":"known-followup","status":"failed","summary":"refresh a downstream baseline"}],"blockers":[],"suggested_recovery_actions":[]}`
 	exit, rejected = runTaskRuntimeCommand(t, []string{"implement", "result-merge", "--feature-dir", featureRef, "--task-id", "T001", "--result-json", failedFollowup, "--format", "json"})
 	if exit == 0 || rejected.Status != "blocked" || !strings.Contains(rejected.Summary, "known-followup has status \"failed\"") {
 		t.Fatalf("failed follow-up should not become current-task success: exit=%d env=%#v", exit, rejected)
 	}
-	lifecycle = readImplementJSONFile(t, filepath.Join(feature, "implementation-review", "tasks", "T001.json"))
-	if lifecycle["status"] != "in_progress" || intFromAny(lifecycle["revision"]) != 1 {
-		t.Fatalf("rejected follow-up result mutated lifecycle: %#v", lifecycle)
+	assertRejected(failedFollowup, "known-followup")
+	code, premature := runTaskRuntimeCommand(t, []string{"implement", "task-accept", "--feature-dir", featureRef, "--task-id", "T001", "--format", "json"})
+	if code != 10 || premature.Status != "blocked" || !strings.Contains(premature.Summary, "T001 must be implemented before acceptance") {
+		t.Fatalf("expected acceptance to reject the unimplemented task: exit=%d env=%#v", code, premature)
 	}
 	result := `{"task_id":"T001","status":"success","changed_files":["src/runtime.go","tests/pause_metadata_test.go"],"validation_results":[{"command":"gofmt check","status":"passed","output":"PASS"}],"blockers":[],"suggested_recovery_actions":[]}`
 	assertTaskRuntimeCommandOK(t, []string{"implement", "result-merge", "--feature-dir", featureRef, "--task-id", "T001", "--result-json", result, "--format", "json"})
 	accepted := assertTaskRuntimeCommandOK(t, []string{"implement", "task-accept", "--feature-dir", featureRef, "--task-id", "T001", "--format", "json"})
 	if accepted["task_status"] != "accepted" || accepted["next_task_id"] != nil {
 		t.Fatalf("unexpected acceptance: %#v", accepted)
+	}
+	stored := readWorkerStored(t, resultPath)
+	history := listValue(stored["submission_history"])
+	binding := requireObject(t, stored, "cognition_result_binding")
+	if len(history) != 4 || !reflect.DeepEqual(history[:3], rejections) || stored["status"] != "success" || intFromAny(binding["sequence"]) != 4 || binding["acceptance_state"] != "accepted" {
+		t.Fatalf("only the corrected result should be accepted, retaining the rejected submissions: %#v", stored)
 	}
 	workflowPath := filepath.Join(feature, "workflow.json")
 	validWorkflowBytes, err := os.ReadFile(workflowPath)

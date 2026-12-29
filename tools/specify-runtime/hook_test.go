@@ -436,25 +436,7 @@ func TestHookArtifactValidationUsesImplementSemanticValidator(t *testing.T) {
 	t.Run("ok on canonical trusted closeout", func(t *testing.T) {
 		project, feature, rel := newImplementFeatureProject(t)
 		withImplementCwd(t, project)
-		writeImplementJSONFile(t, filepath.Join(feature, "worker-results", "T001.json"), map[string]any{
-			"task_id": "T001", "status": "success",
-			"validation_results": []any{map[string]any{"command": "go test ./...", "status": "passed"}},
-			"summary":            "Implemented task",
-		})
-		writeImplementJSONFile(t, filepath.Join(feature, "implementation-review", "tasks", "T001.json"), map[string]any{
-			"version": 1, "task_id": "T001", "status": "accepted", "blockers": []any{},
-		})
-		started, err := reserveImplementValidationEpoch(project, feature, "implement", "convergence", implementSnapshotSHA256(project, feature), []string{"go test ./..."}, []string{"T001"})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := completeImplementValidationEpoch(project, feature, implementValidationFinishRequest{
-			RunID: started["run_id"].(string), Status: "passed",
-			EvidenceRefs: []string{"implementation-review/validation-evidence/V1.txt"},
-			Summary:      "Implement convergence passed.",
-		}); err != nil {
-			t.Fatal(err)
-		}
+		prepareTrustedImplementCloseout(t, project, feature, rel)
 		var stdout bytes.Buffer
 		if exit := runImplement([]string{"closeout", "--feature-dir", rel}, &stdout); exit != 0 {
 			t.Fatalf("implement closeout exit=%d output=%s", exit, stdout.String())

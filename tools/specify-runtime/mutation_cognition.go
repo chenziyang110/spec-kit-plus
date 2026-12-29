@@ -348,7 +348,9 @@ func mutationCognitionReceiptResultGateReason(scopeDir string, receipt *mutation
 			return false, "strong_binding_stale: " + err.Error()
 		}
 		stored, err := loadCloseoutBinding(paths.Root, receipt.StrongBinding.ID)
-		if err != nil || stored.Digest != receipt.StrongBinding.Digest {
+		// Consumers also read the embedded proof. Its fields must match the
+		// sealed binding, not merely repeat its ID and declared digest.
+		if err != nil || stored.Digest != receipt.StrongBinding.Digest || stored.Digest != closeoutBindingDigest(*receipt.StrongBinding) {
 			return false, "strong_binding_receipt_version_changed"
 		}
 	}

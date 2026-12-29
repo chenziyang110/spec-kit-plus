@@ -2482,6 +2482,8 @@ ui_design_binding:
 		t.Fatal(err)
 	}
 	digest := sha256.Sum256([]byte(statusBody))
+	indexPath := filepath.Join(".specify", "design", "index.json")
+	before := readFile(t, indexPath)
 
 	var stdout bytes.Buffer
 	exit := runDesign([]string{
@@ -2493,8 +2495,13 @@ ui_design_binding:
 		"--binding-sha256", fmt.Sprintf("%x", digest),
 		"--expected-change", "none",
 	}, &stdout)
-	if output := stdout.String(); exit == 0 || !strings.Contains(output, ".planning/quick/<id>/STATUS.md") {
-		t.Fatalf("quick adoption with another workspace binding must block: exit=%d output=%s", exit, output)
+	env := decodeEnvelope(t, stdout.Bytes())
+	const reason = "quick design adoption binding must be .planning/quick/<id>/STATUS.md"
+	if exit != 10 || env.Status != "blocked" || len(env.Blockers) != 1 || env.Blockers[0] != reason {
+		t.Fatalf("quick adoption with another workspace binding must block: exit=%d output=%s", exit, stdout.String())
+	}
+	if readFile(t, indexPath) != before {
+		t.Fatal("rejected cross-workspace binding changed the design index")
 	}
 }
 

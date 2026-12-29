@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"path"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -40,9 +41,26 @@ func (input *doResumeInput) UnmarshalJSON(raw []byte) error {
 		}
 	}
 	if value.Replan != nil && value.Replan.Mode == "unstarted" {
-		_, hasAttempt := fields["attempt_id"]
-		if _, present := fields["recovery"]; present || hasAttempt {
-			return fmt.Errorf("unstarted replan does not fabricate failed-attempt recovery")
+		issues := []playbookJSONIssue{}
+		names := make([]string, 0, len(fields))
+		for name := range fields {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		// encoding/json matches known fields case-insensitively. Explicit
+		// empty or null aliases must not bypass the same omission rule.
+		for _, property := range []struct{ name, message string }{
+			{"recovery", "unstarted replan must omit recovery; do not fabricate failed-attempt recovery"},
+			{"attempt_id", "unstarted replan must omit attempt_id; do not fabricate a failed attempt"},
+		} {
+			for _, name := range names {
+				if strings.EqualFold(name, property.name) {
+					issues = append(issues, playbookJSONIssue{InstancePath: playbookJSONPointer("", name), Keyword: "not", Message: property.message})
+				}
+			}
+		}
+		if len(issues) != 0 {
+			return &playbookJSONInputError{Issues: issues}
 		}
 		*input = doResumeInput(value)
 		return nil

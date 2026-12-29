@@ -318,6 +318,13 @@ func doReadInput(raw string, target any) error {
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(target); err != nil {
+		// Resume's custom decoder owns the published input-level presence
+		// constraints. Keep its typed pointers rather than reducing them to
+		// a generic JSON shape error. Other input contracts stay unchanged.
+		var described *playbookJSONInputError
+		if _, resume := target.(*doResumeInput); resume && errors.As(err, &described) && len(described.Issues) != 0 {
+			return fmt.Errorf("invalid do input: %w", described)
+		}
 		return fmt.Errorf("invalid do input: %w", playbookDescribeJSONError(data, target, err))
 	}
 	var extra any
