@@ -23,11 +23,11 @@ func e2eRequiresActiveRun(action string) bool {
 }
 
 func e2eCapabilityIDs() []string {
-	ids := make([]string, 0, len(e2eActions)+2)
+	ids := make([]string, 0, len(e2eActions)+3)
 	for _, action := range e2eActions {
 		ids = append(ids, "e2e."+action)
 	}
-	return append(ids, "e2e.compact", e2eDesktopGUICapability)
+	return append(ids, "e2e.compact", e2eDesktopGUICapability, e2eFinalConclusionCapability)
 }
 
 // The registry supplies canonical project-relative paths. E2E state and all
@@ -49,6 +49,14 @@ func e2eFilePathKey(value string) string {
 }
 
 func e2eCapabilityDescriptor(id string) (map[string]any, bool) {
+	if id == e2eFinalConclusionCapability {
+		return map[string]any{
+			"id": id, "summary": "Required user-facing Stage 7 conclusion and verified closeout summary",
+			"usage":       "specify-runtime e2e task-submit / close / status",
+			"side_effect": "evidence-contract", "input_schema": "e2e-task-result",
+			"input_contract": "Every new Stage 7 task-submit requires conclusion: verdict {level, scope_boundary}, done_summary, not_done_and_gaps, and next_actions [{owner, action, unblock, resume}]. All text must be nonempty; state that no gaps remain only when true. Other stages do not submit conclusion. A passing execution/design verdict requires the matching run mode, passing nondiagnostic report and fully accepted passing preceding scoped tasks. The existing independent reviewer inspects the actual conclusion and report; no separate evidence workflow is added. Close refuses incomplete or incompatible accepted reports and returns the immutable runtime-owned data.final_conclusion with authoritative overall verdict and scoped accepted report summaries. For legacy active reports lacking a conclusion, update and independently review only Stage 7; legacy closed receipts remain readable. The final user reply must present all four sections even when execution is blocked or planning-only. Authored actions are human-facing advice, never automatic command execution.",
+		}, true
+	}
 	if id == e2eDesktopGUICapability {
 		return map[string]any{
 			"id": id, "summary": "Desktop GUI readiness and execution evidence gate",
@@ -103,10 +111,10 @@ func e2eCapabilityDescriptor(id string) (map[string]any, bool) {
 	case "task-submit":
 		usage += " --task-id <id> --worker-id <id> --result-json <object|@path|->"
 		inputSchema = "e2e-task-result"
-		contract += " Embed normalized WorkerTaskResult and its pre-normalization input in an immutable runtime snapshot. Account for every assigned scope/acceptance pair with expected/actual outcomes and archived original evidence/output bytes. A passing outcome rejects any failed/skipped/malformed reported validation, conflicting aliases, or nonzero runner exit code. Desktop GUI Stage 3/4 passed rows additionally require the desktop_gui evidence contract; use e2e.desktop-gui-evidence.v1 for details. Submission is not acceptance."
+		contract += " Embed normalized WorkerTaskResult and its pre-normalization input in an immutable runtime snapshot. Account for every assigned scope/acceptance pair with expected/actual outcomes and archived original evidence/output bytes. A passing outcome rejects any failed/skipped/malformed reported validation, conflicting aliases, or nonzero runner exit code. Desktop GUI Stage 3/4 passed rows additionally require the desktop_gui evidence contract; use e2e.desktop-gui-evidence.v1 for details. Stage 7 also requires the conclusion object from e2e.final-conclusion.v1; correct a rejected conclusion in the current attempt with task-show and fresh revision. Submission is not acceptance."
 	case "review-start":
 		usage += " --task-id <id> --validator-id <id>"
-		contract += " Bind an independently recorded reviewer to the exact submission, original task and complete acceptance rows; return a review packet and semantic result template."
+		contract += " Bind an independently recorded reviewer to the exact submission, original task and complete acceptance rows; return a review packet and semantic result template. For Stage 7 inspect the four-part conclusion in that exact submission against the report and complete ledger."
 	case "review-submit":
 		usage += " --task-id <id> --validator-id <id> --result-json <object|@path|->"
 		inputSchema = "e2e-review-result"
@@ -119,7 +127,7 @@ func e2eCapabilityDescriptor(id string) (map[string]any, bool) {
 		contract += " Preserve immutable history, reopen the earliest affected producer and transitively invalidate its consumers; no old review may be reused. Archive any terminal closeout receipt and restore an active run at a fresh revision before resuming task progression."
 	case "close":
 		usage += " --leader-id <id> --outcome <pass|failed|blocked>"
-		contract += " Recheck the complete reachable evidence chain, original raw artifact archives including failure history, and every requested scope/stage. Planning completion never claims product execution. Failure reports are reported, not a passing completed run; unresolved mandatory work remains blocked. Closed runs reject ordinary task/review/accept actions until evidence-backed leader reopen; existing source-drift invalidation and additive scope recovery remain available."
+		contract += " Recheck the complete reachable evidence chain, original raw artifact archives including failure history, and every requested scope/stage. Planning completion never claims product execution. Failure reports are reported, not a passing completed run; unresolved mandatory work remains blocked. Require independently accepted Stage 7 conclusions before a new close and return runtime-owned data.final_conclusion. Refuse legacy active Stage 7 reports without the conclusion with a report-only reopen route; existing closed receipts remain readable. Closed runs reject ordinary task/review/accept actions until evidence-backed leader reopen; existing source-drift invalidation and additive scope recovery remain available."
 	}
 	out := map[string]any{"id": id, "summary": "Verified E2E dependency handoff: " + action, "usage": usage, "side_effect": sideEffect, "input_contract": contract}
 	if inputSchema != "" {
@@ -182,7 +190,13 @@ func e2ePayloadSchema(id string) (map[string]any, string, bool) {
 		}
 		checks := map[string]any{"type": "array", "minItems": 1, "items": object(required, properties)}
 		if id == "e2e-task-result" {
-			schema = object([]string{"packet_sha256", "outcome", "worker_result", "checks"}, map[string]any{"packet_sha256": text, "outcome": map[string]any{"enum": []string{"pass", "failed", "blocked"}}, "worker_result": map[string]any{"type": "object", "description": "Existing normalized WorkerTaskResult; task_id and packet_id must match this exact packet; status cannot be pending."}, "checks": checks})
+			conclusion := object([]string{"verdict", "done_summary", "not_done_and_gaps", "next_actions"}, map[string]any{
+				"verdict":      object([]string{"level", "scope_boundary"}, map[string]any{"level": map[string]any{"enum": e2eConclusionLevels}, "scope_boundary": text}),
+				"done_summary": text, "not_done_and_gaps": text,
+				"next_actions": map[string]any{"type": "array", "minItems": 1, "items": object([]string{"owner", "action", "unblock", "resume"}, map[string]any{"owner": text, "action": text, "unblock": text, "resume": text})},
+			})
+			conclusion["description"] = "Required for Stage 7 only (stage is bound in the worker packet, not repeated in the result). The independently reviewed report supplies truthful scoped observations, explicit remaining gaps and concrete prioritized continuation. Do not use elsewhere."
+			schema = object([]string{"packet_sha256", "outcome", "worker_result", "checks"}, map[string]any{"packet_sha256": text, "outcome": map[string]any{"enum": []string{"pass", "failed", "blocked"}}, "worker_result": map[string]any{"type": "object", "description": "Existing normalized WorkerTaskResult; task_id and packet_id must match this exact packet; status cannot be pending."}, "checks": checks, "conclusion": conclusion})
 			capability = "e2e.task-submit"
 		} else {
 			schema = object([]string{"review_packet_sha256", "submission_sha256", "checks"}, map[string]any{"review_packet_sha256": text, "submission_sha256": text, "checks": checks})

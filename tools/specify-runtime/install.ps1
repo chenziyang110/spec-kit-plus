@@ -139,6 +139,9 @@ try {
     if ($handshakePayload.data.capability_ids -notcontains "e2e.desktop-gui-evidence.v1") {
         throw "Downloaded binary lacks required desktop GUI E2E evidence capability"
     }
+    if ($handshakePayload.data.capability_ids -notcontains "e2e.final-conclusion.v1") {
+        throw "Downloaded binary lacks required E2E final conclusion capability"
+    }
     if ($handshakePayload.data.capability_ids -notcontains "cognition.closeout.path-recovery.v1") {
         throw "Downloaded binary lacks required cognition closeout path recovery capability"
     }

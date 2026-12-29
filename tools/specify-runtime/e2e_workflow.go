@@ -145,6 +145,7 @@ type e2eSubmissionInput struct {
 	Outcome      string          `json:"outcome"`
 	WorkerResult json.RawMessage `json:"worker_result"`
 	Checks       []e2eCheck      `json:"checks"`
+	Conclusion   *e2eConclusion  `json:"conclusion,omitempty"`
 }
 type e2eSubmission struct {
 	SchemaVersion          string          `json:"schema_version"`
@@ -156,6 +157,7 @@ type e2eSubmission struct {
 	Checks                 []e2eCheck      `json:"checks"`
 	Outputs                []e2eBinding    `json:"outputs"`
 	Evidence               []e2eBinding    `json:"evidence"`
+	Conclusion             *e2eConclusion  `json:"conclusion,omitempty"`
 	CognitionResultBinding map[string]any  `json:"cognition_result_binding,omitempty"`
 }
 type e2eReviewPacket struct {
@@ -207,6 +209,7 @@ type e2eCloseout struct {
 	Acceptances       map[string]e2eRef `json:"acceptances"`
 	UnacceptedTaskIDs []string          `json:"unaccepted_task_ids"`
 	NonpassingTaskIDs []string          `json:"nonpassing_task_ids"`
+	FinalConclusion   *e2eConclusion    `json:"final_conclusion,omitempty"`
 }
 type e2eService struct {
 	projectRoot          string
@@ -545,6 +548,14 @@ func (service *e2eService) taskSubmit(state *e2eState, args []string) Envelope {
 	if packet.Diagnostic && input.Outcome == "pass" {
 		return service.rejectWorkerSubmission(state, task, input, "diagnostic work cannot establish a passing outcome", nil, inputBytes)
 	}
+	if err := e2eValidateConclusion(state, task.Contract, input.Outcome, packet.Diagnostic, input.Conclusion, true); err != nil {
+		env := service.rejectWorkerSubmission(state, task, input, "E2E conclusion contract not satisfied; correct this submission and retry the same attempt", err, inputBytes)
+		if env.Status == "invalid" {
+			env.Data["submission_template"] = e2eSubmissionTemplate(packet, task.Packet)
+			env.NextArgv = service.argv(state, "task-submit", "--task-id", task.Contract.ID, "--worker-id", task.WorkerID, "--result-json", "<semantic-json|@path|->")
+		}
+		return env
+	}
 	workerResult, err := normalizeE2EWorkerResult(input.WorkerResult, input.Outcome)
 	if err != nil {
 		return service.rejectWorkerSubmission(state, task, input, "invalid WorkerTaskResult", err, inputBytes)
@@ -563,7 +574,7 @@ func (service *e2eService) taskSubmit(state *e2eState, args []string) Envelope {
 	if err != nil {
 		return service.rejectWorkerSubmission(state, task, input, "all declared stage outputs must exist before submission", err, inputBytes)
 	}
-	submission := e2eSubmission{SchemaVersion: "e2e-worker-result-v1", Packet: task.Packet, WorkerID: task.WorkerID, WorkerResult: workerResult, WorkerResultInput: input.WorkerResult, Outcome: input.Outcome, Checks: input.Checks, Outputs: outputs, Evidence: evidence}
+	submission := e2eSubmission{SchemaVersion: "e2e-worker-result-v1", Packet: task.Packet, WorkerID: task.WorkerID, WorkerResult: workerResult, WorkerResultInput: input.WorkerResult, Outcome: input.Outcome, Checks: input.Checks, Outputs: outputs, Evidence: evidence, Conclusion: input.Conclusion}
 	resultBytes, _ := json.Marshal(workerResult)
 	submission.CognitionResultBinding = map[string]any{"schema": workerdelta.BindingSchema, "version": 1, "attempt_id": packet.AttemptID, "task_ref": "e2e:" + state.RunID + "#" + task.Contract.ID, "result_sha256": workerdelta.Digest(resultBytes), "lifecycle_revision": state.Revision, "acceptance_state": "submitted"}
 	ref, raw, err := service.snapshot(submission)
@@ -807,6 +818,16 @@ func (service *e2eService) close(state *e2eState, args []string) Envelope {
 	if !e2eContains([]string{"pass", "failed", "blocked"}, outcome) {
 		return service.failureWithState("invalid", "close requires --outcome pass, failed, or blocked", state, nil)
 	}
+	if state.Status != "active" {
+		var closed e2eCloseout
+		if err := service.readSnapshot(state.Closeout, &closed); err != nil {
+			return service.failureWithState("blocked", "existing E2E closeout is unavailable", state, err)
+		}
+		if closed.Outcome != outcome {
+			return service.failureWithState("blocked", "E2E run is already closed; reopen affected work before changing its outcome", state, nil)
+		}
+		return service.envelope("ok", "E2E run is already closed with this outcome", state)
+	}
 	unaccepted, nonpassing, reports := []string{}, []string{}, map[string]bool{}
 	for _, task := range state.Tasks {
 		if task.Status == "not_requested" {
@@ -834,6 +855,27 @@ func (service *e2eService) close(state *e2eState, args []string) Envelope {
 			}
 		}
 	}
+	status := "complete"
+	if state.Mode == "planning" {
+		status = "planning-complete"
+	}
+	if outcome != "pass" {
+		status = "reported"
+		if len(unaccepted) > 0 {
+			status = "blocked"
+		}
+	}
+	conclusion, err := service.finalConclusion(state, status, outcome)
+	if err != nil {
+		env := service.failureWithState("blocked", "E2E close requires an independently accepted Stage 7 conclusion", state, err)
+		if missing, ok := err.(*e2eMissingConclusionError); ok {
+			env.Data["missing_conclusion_task_id"] = missing.TaskID
+			if missing.EvidenceRef != "" {
+				env.NextArgv = service.argv(state, "reopen", "--task-id", missing.TaskID, "--leader-id", state.LeaderID, "--reason", "Complete the missing four-part conclusion in this accepted Stage 7 report; preserve earlier evidence", "--evidence-ref", missing.EvidenceRef)
+			}
+		}
+		return env
+	}
 	// Only retained source/test-asset changes require cognition mutation proof.
 	// Test runs, traces and disposable outputs do not invent a source update.
 	workerDelta, err := closeout.CollectWorkerResults(service.projectRoot, "sp-e2e", service.rootRef)
@@ -857,23 +899,13 @@ func (service *e2eService) close(state *e2eState, args []string) Envelope {
 			return service.failureWithState("blocked", "E2E receipt does not cover the exact retained source delta", state, err)
 		}
 	}
-	status := "complete"
-	if state.Mode == "planning" {
-		status = "planning-complete"
-	}
-	if outcome != "pass" {
-		status = "reported"
-		if len(unaccepted) > 0 {
-			status = "blocked"
-		}
-	}
 	acceptances := map[string]e2eRef{}
 	for _, task := range state.Tasks {
 		if task.Status == "accepted" {
 			acceptances[task.Contract.ID] = task.Acceptance
 		}
 	}
-	report := map[string]any{"schema_version": "e2e-closeout-v1", "run_id": state.RunID, "from_revision": state.Revision, "leader_id": state.LeaderID, "mode": state.Mode, "outcome": outcome, "status": status, "product_pass": status == "complete", "scope": state.Scope, "acceptances": acceptances, "unaccepted_task_ids": unaccepted, "nonpassing_task_ids": nonpassing}
+	report := e2eCloseout{SchemaVersion: e2eConclusionCloseoutSchema, RunID: state.RunID, FromRevision: state.Revision, LeaderID: state.LeaderID, Mode: state.Mode, Outcome: outcome, Status: status, ProductPass: status == "complete", Scope: state.Scope, Acceptances: acceptances, UnacceptedTaskIDs: unaccepted, NonpassingTaskIDs: nonpassing, FinalConclusion: conclusion}
 	ref, raw, err := service.snapshot(report)
 	if err != nil {
 		return e2eFailure("error", "cannot render E2E closeout", err)
@@ -1229,6 +1261,9 @@ func (service *e2eService) verifyTask(state *e2eState, index int) error {
 	if submission.SchemaVersion != "e2e-worker-result-v1" || submission.Packet != task.Packet || submission.WorkerID != task.WorkerID || submission.Outcome != task.Outcome || (packet.Diagnostic && submission.Outcome == "pass") {
 		return fmt.Errorf("submission binding changed")
 	}
+	if err := e2eValidateConclusion(state, task.Contract, submission.Outcome, packet.Diagnostic, submission.Conclusion, false); err != nil {
+		return fmt.Errorf("submission conclusion changed: %w", err)
+	}
 	if asString(submission.WorkerResult["task_id"]) != task.Contract.ID || asString(submission.WorkerResult["packet_id"]) != task.Packet.SHA256 {
 		return fmt.Errorf("WorkerTaskResult identity changed")
 	}
@@ -1499,7 +1534,7 @@ func (service *e2eService) validateCloseoutState(state e2eState) error {
 	if err := service.readSnapshot(state.Closeout, &closeout); err != nil {
 		return err
 	}
-	if closeout.SchemaVersion != "e2e-closeout-v1" || closeout.RunID != state.RunID || closeout.LeaderID != state.LeaderID || closeout.FromRevision+1 != state.Revision || closeout.Mode != state.Mode || closeout.Status != state.Status || closeout.ProductPass != (state.Status == "complete") || !e2eSameJSON(closeout.Scope, state.Scope) {
+	if !e2eContains([]string{"e2e-closeout-v1", e2eConclusionCloseoutSchema}, closeout.SchemaVersion) || closeout.RunID != state.RunID || closeout.LeaderID != state.LeaderID || closeout.FromRevision+1 != state.Revision || closeout.Mode != state.Mode || closeout.Status != state.Status || closeout.ProductPass != (state.Status == "complete") || !e2eSameJSON(closeout.Scope, state.Scope) {
 		return fmt.Errorf("E2E closeout no longer matches the exact runtime state")
 	}
 	unaccepted, nonpassing := []string{}, []string{}
@@ -1542,6 +1577,17 @@ func (service *e2eService) validateCloseoutState(state e2eState) error {
 				return fmt.Errorf("closeout lacks an independently accepted report for scope %s", scope.ID)
 			}
 		}
+	}
+	if closeout.SchemaVersion == e2eConclusionCloseoutSchema {
+		expected, err := service.finalConclusion(&state, closeout.Status, closeout.Outcome)
+		if err != nil {
+			return fmt.Errorf("E2E final conclusion cannot be revalidated: %w", err)
+		}
+		if closeout.FinalConclusion == nil || !e2eSameJSON(closeout.FinalConclusion, expected) {
+			return fmt.Errorf("E2E final conclusion does not match the exact accepted reports")
+		}
+	} else if closeout.FinalConclusion != nil {
+		return fmt.Errorf("legacy E2E closeout cannot claim a versioned final conclusion")
 	}
 	return nil
 }
@@ -1816,7 +1862,7 @@ func (service *e2eService) verifyArchivedBindings(raw []byte) error {
 				return fmt.Errorf("rejected E2E exact submission input changed")
 			}
 		}
-	case "e2e-task-contract-v1", "e2e-review-packet-v1", "e2e-acceptance-v1", "e2e-closeout-v1", "e2e-invalidation-v1":
+	case "e2e-task-contract-v1", "e2e-review-packet-v1", "e2e-acceptance-v1", "e2e-closeout-v1", e2eConclusionCloseoutSchema, "e2e-invalidation-v1":
 		// These schemas own no raw artifact bindings.
 	default:
 		return fmt.Errorf("unknown immutable E2E snapshot schema %q", header.SchemaVersion)
@@ -1893,9 +1939,18 @@ func (service *e2eService) envelope(status, summary string, state *e2eState) Env
 	for _, task := range state.Tasks {
 		tasks = append(tasks, map[string]any{"id": task.Contract.ID, "stage": task.Contract.Stage, "scope_ids": task.Contract.ScopeIDs, "status": task.Status, "outcome": task.Outcome, "attempt": task.Attempt, "worker_id": task.WorkerID, "validator_id": task.ValidatorID, "depends_on": e2eDependencies(state, task.Contract), "packet": task.Packet, "submission": task.Submission, "review": task.Review, "acceptance": task.Acceptance, "history_count": len(task.History), "reopen_reason": task.ReopenReason})
 	}
-	env.Data = map[string]any{"schema_version": state.SchemaVersion, "run_id": state.RunID, "revision": state.Revision, "mode": state.Mode, "status": state.Status, "product_pass": state.Status == "complete", "scope": state.Scope, "tasks": tasks, "state_ref": service.rootRef + "/state.json"}
+	env.Data = map[string]any{"schema_version": state.SchemaVersion, "run_id": state.RunID, "revision": state.Revision, "mode": state.Mode, "status": state.Status, "product_pass": state.Status == "complete" && !service.hasImmutableDiagnostic(), "scope": state.Scope, "tasks": tasks, "state_ref": service.rootRef + "/state.json"}
 	env.ShowArgv = []string{"specify-runtime", "e2e", "status", "--run-id", state.RunID, "--project-root", service.projectRoot, "--format", "json"}
 	if state.Status != "active" {
+		var closeout e2eCloseout
+		if service.readSnapshot(state.Closeout, &closeout) == nil {
+			env.Data["closeout_ref"], env.Data["closeout_sha256"] = state.Closeout.Ref, state.Closeout.SHA256
+			if closeout.FinalConclusion != nil && status == "ok" {
+				env.Data["final_conclusion"] = closeout.FinalConclusion
+			} else if closeout.FinalConclusion == nil {
+				env.Data["final_conclusion_status"] = "legacy-receipt"
+			}
+		}
 		if state.Status == "blocked" || state.Status == "reported" {
 			earliest := -1
 			for index, task := range state.Tasks {
@@ -1973,7 +2028,11 @@ func (service *e2eService) argv(state *e2eState, action string, extra ...string)
 }
 
 func e2eSubmissionTemplate(packet e2ePacket, ref e2eRef) map[string]any {
-	return map[string]any{"packet_sha256": ref.SHA256, "outcome": "<pass|failed|blocked>", "worker_result": map[string]any{"task_id": packet.TaskID, "packet_id": ref.SHA256, "status": "pending", "summary": "<actual worker result>", "validation_results": []any{}}, "checks": e2eCheckTemplate(packet.Contract, false, packet.Scope)}
+	template := map[string]any{"packet_sha256": ref.SHA256, "outcome": "<pass|failed|blocked>", "worker_result": map[string]any{"task_id": packet.TaskID, "packet_id": ref.SHA256, "status": "pending", "summary": "<actual worker result>", "validation_results": []any{}}, "checks": e2eCheckTemplate(packet.Contract, false, packet.Scope)}
+	if packet.Contract.Stage == 7 {
+		template["conclusion"] = e2eConclusionTemplate()
+	}
+	return template
 }
 
 // The enclosing E2E packet owns attempt/target/digest bindings. This nested view

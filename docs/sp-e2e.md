@@ -108,8 +108,8 @@ Both profiles begin with a bounded capability negotiation through the installed
 project launcher. The executable name below denotes that resolved launcher:
 
 ```sh
-specify-runtime api ensure --capabilities e2e.init,e2e.status,e2e.compact,e2e.task-show,e2e.scope-add,e2e.task-start,e2e.task-submit,e2e.review-start,e2e.review-submit,e2e.task-accept,e2e.reopen,e2e.close,e2e.desktop-gui-evidence.v1 --format json
-specify-runtime api pack --capabilities e2e.init,e2e.scope-add,e2e.task-submit,e2e.review-submit --include-schema --format json
+specify-runtime api ensure --capabilities e2e.init,e2e.status,e2e.compact,e2e.task-show,e2e.scope-add,e2e.task-start,e2e.task-submit,e2e.review-start,e2e.review-submit,e2e.task-accept,e2e.reopen,e2e.close,e2e.desktop-gui-evidence.v1,e2e.final-conclusion.v1 --format json
+specify-runtime api pack --capabilities e2e.init,e2e.scope-add,e2e.task-submit,e2e.review-submit,e2e.final-conclusion.v1 --include-schema --format json
 ```
 
 Missing capabilities are an explicit upgrade blocker. Installation handshake
@@ -129,7 +129,34 @@ binary or old markdown DONE mark cannot grant E2E acceptance.
 | `e2e review-submit` | Require every review row and fresh evidence; retain inspected/replayed methods and rejection evidence. Editing the output requires a new author submission and another reviewer. |
 | `e2e task-accept` | Let the fixed leader accept only the current completely verified revision. Complete failed-run reports remain failed observations. |
 | `e2e reopen` | Record drift or counterevidence, retain old attempts/reviews, and invalidate the affected producer and all descendants. |
-| `e2e close` | Recheck all required scopes/stages and the entire evidence chain before a scoped result. Planning completion, a complete failure report and product execution success are distinct. |
+| `e2e close` | Recheck all required scopes/stages, the entire evidence chain and independently accepted Stage 7 conclusions before a scoped result. Planning completion, a complete failure report and product execution success are distinct. |
+
+### Final conclusion (Stage 7)
+
+Every final user-facing reply and the top of the Stage 7 report include these
+four explicit sections, even when only planning is complete, execution is
+partial, or a blocker prevents runtime closeout:
+
+- **最终结论 / Verdict & scope boundary:** state `PASS`, `PARTIAL`, `CONDITIONAL`,
+  `FAIL`, `BLOCKED` or `PLANNING-ONLY` truthfully, with the exact targets, build
+  and tested environment boundary. A scoped pass is not product acceptance.
+- **本轮做了什么 / Done & verified:** actual checks and observations with evidence.
+- **什么没做 / Not done & gaps:** missing or failed work and causes; explicitly
+  state no remaining known gap within scope only when that is true.
+- **下一步怎么做 / Next actions:** priority-ordered owner, concrete action,
+  observable unblock condition, and the applicable exact resume/handoff command.
+
+The Stage 7 `e2e task-submit` template contains a `conclusion` object with
+`verdict.level`, `verdict.scope_boundary`, `done_summary`, `not_done_and_gaps`,
+and `next_actions` entries with `owner`, `action`, `unblock`, and `resume`.
+Fill them once in the existing report; the runtime binds this summary to the
+immutable reviewed submission and checks it again before closeout. Use the
+runtime's `data.final_conclusion` from `e2e close` or terminal `e2e status`
+for the final reply. If an older
+accepted Stage 7 report lacks the summary, follow the returned report-only
+repair action, preserving execution evidence and upstream acceptances. If a
+runtime gate is still blocked, report that fact in all four sections rather
+than claiming a closed run. Do not repeat the run merely to write a summary.
 
 Negotiate `e2e.compact` before using `--view compact` on state responses. This
 feature is not an executable `e2e compact` operation. Full views remain the

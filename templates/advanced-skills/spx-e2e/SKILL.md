@@ -12,6 +12,12 @@ Work Board route. `specify-runtime e2e` owns verified task handoffs; do not add
 an execution Activity enum. Use supported help/discovery; do not impersonate a different workflow when a token
 is unsupported. Read `references/blocker-resolution.md` at blocked boundaries.
 
+Every user-facing exit, including a pause, planning-only run, failed or blocked
+attempt, unavailable runtime, or final cleanup, must deliver the four-section
+Stage 7 conclusion below. If execution/closeout is not yet accepted, identify
+that limit and the missing evidence; never claim a terminal result or fabricate
+a receipt just to finish the conversation.
+
 Own scoped test assets, fixtures, adapters, harness configuration and ordinary
 results. Product behavior, migrations, approvals, Test Design publications and
 feature lifecycle state retain their owners. Test Design is optional, read-only
@@ -245,9 +251,9 @@ schemas and Python helpers remain ordinary test-asset accounting contracts.
 
 Negotiate the actual installed capabilities before dispatch:
 
-`{{specify-subcmd:specify-runtime api ensure --capabilities e2e.init,e2e.status,e2e.compact,e2e.task-show,e2e.scope-add,e2e.task-start,e2e.task-submit,e2e.review-start,e2e.review-submit,e2e.task-accept,e2e.reopen,e2e.close,e2e.desktop-gui-evidence.v1,cognition.worker-delta.v1 --format json}}`
+`{{specify-subcmd:specify-runtime api ensure --capabilities e2e.init,e2e.status,e2e.compact,e2e.task-show,e2e.scope-add,e2e.task-start,e2e.task-submit,e2e.review-start,e2e.review-submit,e2e.task-accept,e2e.reopen,e2e.close,e2e.desktop-gui-evidence.v1,e2e.final-conclusion.v1,cognition.worker-delta.v1 --format json}}`
 
-`{{specify-subcmd:specify-runtime api pack --capabilities e2e.init,e2e.scope-add,e2e.task-submit,e2e.review-submit --include-schema --format json}}`
+`{{specify-subcmd:specify-runtime api pack --capabilities e2e.init,e2e.scope-add,e2e.task-submit,e2e.review-submit,e2e.final-conclusion.v1 --include-schema --format json}}`
 
 - Preserve a reference to the original request. `e2e init --run-id <run>
   --leader-id <native-session-id> --input-json <object|@path|-> --format json`
@@ -735,8 +741,64 @@ blocker. Missing visual comparison remains `pending-human-review`; no absolute
 completeness, release safety or human acceptance claim. Formal delivery remains
 `tasks -> implement -> review -> accept`.
 
-After independently accepting the report, use `e2e close` with the current
-revision, leader and observed `--outcome pass|failed|blocked`. Its full task and
+### Final user-facing conclusion (required at every exit)
+
+Use the following four visible headings at the top of the existing Stage 7
+report **and** in the final user reply (translate the headings to the user's
+language). Do not replace them with logs, IDs, a link alone, or cleanup status.
+
+#### 1. Final verdict and scope boundary
+
+`verdict.level`: `PASS`, `PARTIAL`, `CONDITIONAL`, `FAIL`, `BLOCKED`, or
+`PLANNING-ONLY`; `verdict.scope_boundary`: actual target, build, environment
+(real integration versus isolated/mock), verified limits and whether formal
+review/acceptance is still required. A design-only result never claims execution.
+
+#### 2. Done and verified
+
+`done_summary`: summarize actual actions and decisive observations by covered
+target/operation, with inspectable evidence references. Distinguish design,
+executed checks and independently accepted results.
+
+#### 3. Not done and gaps
+
+`not_done_and_gaps`: explicitly account for unexecuted, failed, skipped,
+excluded, pending-human-review and blocked items with affected IDs and specific
+reasons (coverage, tool/environment, defect, authorization or external
+dependency). Say "none within the verified scope" only when evidence supports it.
+
+#### 4. Next actions
+
+`next_actions`: prioritized actionable entries with `owner` (agent, developer,
+test/operations owner, or user/external authority), `action`, observable
+`unblock` condition and exact `resume` command or concrete handoff. Use returned
+runtime argv and actual workflow entrypoints; never invent commands, ask for
+secrets or shift agent-capable repairs to the user. If nothing remains, say so
+explicitly and identify the report handoff instead of inventing a recovery step.
+
+For Stage 7 only, fill the existing task-submit `submission_template.conclusion`
+object using these exact fields: `verdict` is an object, `done_summary` and
+`not_done_and_gaps` are nonempty strings, and `next_actions` is a nonempty array
+of the four-field action objects above. Fill every text value with actual
+content, not placeholders. Keep the summary consistent with the actual
+evidence, complete ledger and assigned scope. Submit this alongside the
+existing report and checks; do not add a separate conclusion artifact, task
+or closeout workflow. The independent validator inspects both the report and the bound
+conclusion against the original request, evidence and unreconciled obligations.
+If the runtime rejects missing or invalid fields, correct the same report
+submission using its current revision/template; do not rerun product tests.
+
+After a successful `e2e close`, use its authoritative `data.final_conclusion`
+(and the same field in subsequent `e2e status`) to present the four sections,
+preserving the scoped conclusions and any outstanding obligations. If an active
+legacy run already accepted Stage 7 without a conclusion, follow the runtime's
+exact returned `next_argv` to reopen and independently reaccept **only the
+Stage 7 report**; retain all prior accepted execution and evidence. For an early
+blocked exit or historical receipt without this field, report the four sections
+from actual observed state with explicit limits; do not manufacture a closeout.
+
+After independently accepting the report and its conclusion, use `e2e close`
+with the current revision, leader and observed `--outcome pass|failed|blocked`. Its full task and
 evidence recheck prevents partial work from becoming a passing closeout.
 Planning completion has no product-pass claim; accepted failure reports remain
 reports and unresolved mandatory work stays blocked. For diagnostic stage 6/7
@@ -793,3 +855,5 @@ evidence, attempted recovery, affected IDs, next action, observable unblock
 criteria and exact resume point. Do not request secrets or transfer
 agent-capable repair to the user. Resume by checking hashes/obligations, never
 stale chat memory, and continue independent safe work while blockers remain.
+End the user reply with all four conclusion sections, even when closeout could
+not be accepted.

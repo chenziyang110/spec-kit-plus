@@ -52,6 +52,13 @@ Native subagent dispatch and independent semantic inspection remain required:
 identity strings are not process authentication, hashes do not prove authentic
 observations, and an accepted failed-run report cannot satisfy a passed
 dependency. Planning completion is separate from product execution success.
+The `e2e.final-conclusion.v1` capability requires a four-section conclusion on
+Stage 7 submissions: verdict/scope, done and verified, not done and gaps, and
+actionable next steps. Independent acceptance binds that conclusion to the
+report; closeout projects the runtime's authoritative `final_conclusion`.
+Both profiles deliver those four sections on every user-facing exit, even
+if the current run is incomplete or blocked. Legacy active reports lacking
+the conclusion repair/reopen Stage 7 only, preserving prior accepted evidence.
 See the [stage inputs, outputs and acceptance contract](docs/sp-e2e.md).
 
 `e2e_views.go`, `e2e_readiness.go` and `e2e_diagnostics.go` provide negotiated

@@ -1846,6 +1846,7 @@ func defaultCapabilities() []string {
 		"e2e.status",
 		"e2e.compact",
 		"e2e.desktop-gui-evidence.v1",
+		"e2e.final-conclusion.v1",
 		"e2e.task-show",
 		"e2e.scope-add",
 		"e2e.task-start",

@@ -72,3 +72,48 @@ def test_advanced_is_independent_and_explicitly_invoked():
     config = yaml.safe_load((ADVANCED.parent / "agents/openai.yaml").read_text(encoding="utf-8"))
     assert config["policy"]["allow_implicit_invocation"] is False
     assert "$spx-e2e" in config["interface"]["default_prompt"]
+
+
+@pytest.mark.parametrize("path", [CLASSIC, ADVANCED])
+def test_final_conclusion_is_required_at_every_exit_and_bound_to_stage7(path):
+    source = path.read_text(encoding="utf-8")
+    stage7 = source.split("\n## 7.", 1)[1]
+    for operation in ("api ensure", "api pack"):
+        line = next(line for line in source.splitlines() if operation + " --capabilities" in line)
+        assert "e2e.final-conclusion.v1" in line
+    assert "Every user-facing exit" in source
+    assert re.findall(r"^#### [1-4]\. (.+)$", stage7, re.MULTILINE) == [
+        "Final verdict and scope boundary",
+        "Done and verified",
+        "Not done and gaps",
+        "Next actions",
+    ]
+    for required in (
+        "submission_template.conclusion",
+        "verdict.level",
+        "verdict.scope_boundary",
+        "done_summary",
+        "not_done_and_gaps",
+        "next_actions",
+        "`owner`",
+        "`action`",
+        "`unblock`",
+        "`resume`",
+        "data.final_conclusion",
+        "next_argv",
+        "do not rerun product tests",
+        "retain all prior accepted execution and evidence",
+        "do not manufacture a closeout",
+    ):
+        assert required in stage7, required
+    assert "End the user reply with all four conclusion sections" in stage7
+
+
+def test_both_profiles_publish_the_same_final_conclusion_contract():
+    marker = "### Final user-facing conclusion (required at every exit)"
+    terminal = "After a successful `e2e close`"
+    blocks = [
+        path.read_text(encoding="utf-8").split(marker, 1)[1].split(terminal, 1)[0]
+        for path in (CLASSIC, ADVANCED)
+    ]
+    assert blocks[0] == blocks[1]

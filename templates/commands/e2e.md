@@ -4,7 +4,7 @@ workflow_contract:
   when_to_use: Explicitly requested project-wide, feature-scoped, or regression E2E work; scenario design can precede execution and does not require a web project or an automation harness.
   primary_objective: Identify the complete declared operation inventory, challenge its assumptions, design concrete observable scenarios, execute feasible scenarios through the actual product, and account for every unverified obligation.
   primary_outputs: Runtime-owned task, submission and independent acceptance records, a complete test ledger, source-bound scenario book, immutable per-run visual/action/readback evidence and audit, plus executable assets and native runner reports for selected automation lanes.
-  default_handoff: Return scenario-design and execution coverage separately with precise gaps; formal delivery still requires /sp.review followed by /sp.accept.
+  default_handoff: Return the four-section truthful conclusion, separating scenario-design and execution coverage with precise gaps and owner-specific next actions; formal delivery still requires /sp.review followed by /sp.accept.
 ---
 
 {{spec-kit-include: ../command-partials/common/user-input.md}}
@@ -18,12 +18,18 @@ available, its visual understanding with real interaction tools to execute it.
 A visual-model test does not need a Playwright selector or executable test file.
 A plan is not a test execution, and a green smoke suite is not full coverage.
 
+Every user-facing exit, including a pause, planning-only run, failed or blocked
+attempt, unavailable runtime, or final cleanup, must deliver the four-section
+Stage 7 conclusion below. If execution/closeout is not yet accepted, identify
+that limit and the missing evidence; never claim a terminal result or fabricate
+a receipt just to finish the conversation.
+
 {{spec-kit-include: ../command-partials/common/execution-bootstrap.md}}
 
 ## Operating Plan: Scope, Dispatch, Recovery, and Handoff
 
 Apply this operating plan before initializing or resuming the seven stages.
-It coordinates the existing runtime; it adds no mode, task status, JSON field,
+It coordinates the existing runtime; it adds no separate mode, task status,
 state writer, runner adapter or acceptance authority.
 
 ### Resolve the current execution boundary
@@ -279,11 +285,11 @@ scoped closeout; the Python helpers remain stateless test-asset validators.
 
 Before dispatch, negotiate the E2E operations and compact-view feature through the installed launcher:
 
-`{{specify-subcmd:specify-runtime api ensure --capabilities e2e.init,e2e.status,e2e.compact,e2e.task-show,e2e.scope-add,e2e.task-start,e2e.task-submit,e2e.review-start,e2e.review-submit,e2e.task-accept,e2e.reopen,e2e.close,e2e.desktop-gui-evidence.v1,cognition.worker-delta.v1 --format json}}`
+`{{specify-subcmd:specify-runtime api ensure --capabilities e2e.init,e2e.status,e2e.compact,e2e.task-show,e2e.scope-add,e2e.task-start,e2e.task-submit,e2e.review-start,e2e.review-submit,e2e.task-accept,e2e.reopen,e2e.close,e2e.desktop-gui-evidence.v1,e2e.final-conclusion.v1,cognition.worker-delta.v1 --format json}}`
 
 Read the bounded input contracts instead of inventing state JSON:
 
-`{{specify-subcmd:specify-runtime api pack --capabilities e2e.init,e2e.scope-add,e2e.task-submit,e2e.review-submit --include-schema --format json}}`
+`{{specify-subcmd:specify-runtime api pack --capabilities e2e.init,e2e.scope-add,e2e.task-submit,e2e.review-submit,e2e.final-conclusion.v1 --include-schema --format json}}`
 
 1. Preserve the original request in a scoped test document and reference it as
    an input. Prepare the semantic `e2e-plan-input`: requested target/operation
@@ -1001,8 +1007,64 @@ pending-human-review. Never claim absolute completeness, product acceptance or
 release safety. Formal delivery remains `tasks -> implement -> review -> accept`;
 E2E supplies additional evidence and cannot bypass those owners.
 
-After independent acceptance of the stage 7 report, call the runtime's
-`e2e close` with the current revision, leader ID and observed
+### Final user-facing conclusion (required at every exit)
+
+Use the following four visible headings at the top of the existing Stage 7
+report **and** in the final user reply (translate the headings to the user's
+language). Do not replace them with logs, IDs, a link alone, or cleanup status.
+
+#### 1. Final verdict and scope boundary
+
+`verdict.level`: `PASS`, `PARTIAL`, `CONDITIONAL`, `FAIL`, `BLOCKED`, or
+`PLANNING-ONLY`; `verdict.scope_boundary`: actual target, build, environment
+(real integration versus isolated/mock), verified limits and whether formal
+review/acceptance is still required. A design-only result never claims execution.
+
+#### 2. Done and verified
+
+`done_summary`: summarize actual actions and decisive observations by covered
+target/operation, with inspectable evidence references. Distinguish design,
+executed checks and independently accepted results.
+
+#### 3. Not done and gaps
+
+`not_done_and_gaps`: explicitly account for unexecuted, failed, skipped,
+excluded, pending-human-review and blocked items with affected IDs and specific
+reasons (coverage, tool/environment, defect, authorization or external
+dependency). Say "none within the verified scope" only when evidence supports it.
+
+#### 4. Next actions
+
+`next_actions`: prioritized actionable entries with `owner` (agent, developer,
+test/operations owner, or user/external authority), `action`, observable
+`unblock` condition and exact `resume` command or concrete handoff. Use returned
+runtime argv and actual workflow entrypoints; never invent commands, ask for
+secrets or shift agent-capable repairs to the user. If nothing remains, say so
+explicitly and identify the report handoff instead of inventing a recovery step.
+
+For Stage 7 only, fill the existing task-submit `submission_template.conclusion`
+object using these exact fields: `verdict` is an object, `done_summary` and
+`not_done_and_gaps` are nonempty strings, and `next_actions` is a nonempty array
+of the four-field action objects above. Fill every text value with actual
+content, not placeholders. Keep the summary consistent with the actual
+evidence, complete ledger and assigned scope. Submit this alongside the
+existing report and checks; do not add a separate conclusion artifact, task
+or closeout workflow. The independent validator inspects both the report and the bound
+conclusion against the original request, evidence and unreconciled obligations.
+If the runtime rejects missing or invalid fields, correct the same report
+submission using its current revision/template; do not rerun product tests.
+
+After a successful `e2e close`, use its authoritative `data.final_conclusion`
+(and the same field in subsequent `e2e status`) to present the four sections,
+preserving the scoped conclusions and any outstanding obligations. If an active
+legacy run already accepted Stage 7 without a conclusion, follow the runtime's
+exact returned `next_argv` to reopen and independently reaccept **only the
+Stage 7 report**; retain all prior accepted execution and evidence. For an early
+blocked exit or historical receipt without this field, report the four sections
+from actual observed state with explicit limits; do not manufacture a closeout.
+
+After independent acceptance of the Stage 7 report and its conclusion, call
+the runtime's `e2e close` with the current revision, leader ID and observed
 `--outcome pass|failed|blocked`. It rechecks the whole required task/evidence
 chain; 3/10 accepted items cannot close a 10-item run as passed. Planning mode
 never yields product execution success. An accepted failure report may be
@@ -1056,3 +1118,5 @@ exact resume point. Keep agent-capable repair agent-owned; never request secrets
 or ask the user to reconstruct runtime state. Resume by checking source/book
 hashes and obligations; do not reuse stale evidence or silently retarget scope.
 Close Work only after its actual supported verification, never a fabricated pass.
+End the user reply with all four conclusion sections, even when closeout could
+not be accepted.

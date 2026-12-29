@@ -25,7 +25,7 @@ func e2ePublicCall(t *testing.T, args ...string) (int, map[string]any) {
 }
 
 func TestE2EPublicDiscoveryAndPublishedSchemasAreExecutable(t *testing.T) {
-	expected := []string{"e2e.init", "e2e.status", "e2e.task-show", "e2e.compact", e2eDesktopGUICapability, "e2e.scope-add", "e2e.task-start", "e2e.task-submit", "e2e.review-start", "e2e.review-submit", "e2e.task-accept", "e2e.reopen", "e2e.close"}
+	expected := []string{"e2e.init", "e2e.status", "e2e.task-show", "e2e.compact", e2eDesktopGUICapability, e2eFinalConclusionCapability, "e2e.scope-add", "e2e.task-start", "e2e.task-submit", "e2e.review-start", "e2e.review-submit", "e2e.task-accept", "e2e.reopen", "e2e.close"}
 	code, response := e2ePublicCall(t, "api", "ensure", "--capabilities", strings.Join(expected, ","), "--format", "json")
 	if code != 0 {
 		t.Fatalf("E2E cannot be negotiated: %v", response)
@@ -36,18 +36,18 @@ func TestE2EPublicDiscoveryAndPublishedSchemasAreExecutable(t *testing.T) {
 	if !reflect.DeepEqual(present, expected) {
 		t.Fatalf("E2E capabilities: got %v want %v", present, expected)
 	}
-	code, response = e2ePublicCall(t, "api", "pack", "--capabilities", "e2e.init,e2e.scope-add,e2e.task-submit,e2e.review-submit", "--include-schema", "--format", "json")
+	code, response = e2ePublicCall(t, "api", "pack", "--capabilities", "e2e.init,e2e.scope-add,e2e.task-submit,e2e.review-submit,e2e.final-conclusion.v1", "--include-schema", "--format", "json")
 	if code != 0 {
 		t.Fatalf("E2E schemas cannot be expanded: %v", response)
 	}
 	items := response["items"].([]any)
-	if len(items) != 4 {
+	if len(items) != 5 {
 		t.Fatalf("input schemas missing: %v", response)
 	}
 	for _, raw := range items {
 		item := raw.(map[string]any)
 		schema := item["schema"].(map[string]any)
-		if schema["additionalProperties"] != false || item["side_effect"] == "" || !strings.Contains(item["usage"].(string), "--run-id") {
+		if schema["additionalProperties"] != false || item["side_effect"] == "" || (item["id"] != e2eFinalConclusionCapability && !strings.Contains(item["usage"].(string), "--run-id")) {
 			t.Fatalf("incomplete runtime contract: %v", item)
 		}
 		if item["id"] == "e2e.task-submit" {
@@ -55,6 +55,21 @@ func TestE2EPublicDiscoveryAndPublishedSchemasAreExecutable(t *testing.T) {
 			desktop := row["properties"].(map[string]any)["desktop_gui"].(map[string]any)
 			if desktop["type"] != "object" || desktop["properties"].(map[string]any)["before_screenshot_ref"] == nil {
 				t.Fatalf("desktop GUI result schema missing: %v", desktop)
+			}
+			conclusion, ok := schema["properties"].(map[string]any)["conclusion"].(map[string]any)
+			if !ok {
+				t.Fatal("Stage 7 final user-facing conclusion schema missing")
+			}
+			fields, _ := conclusion["properties"].(map[string]any)
+			for _, field := range []string{"verdict", "done_summary", "not_done_and_gaps", "next_actions"} {
+				if fields[field] == nil {
+					t.Fatalf("public conclusion schema missing %s", field)
+				}
+			}
+		}
+		if item["id"] == e2eFinalConclusionCapability {
+			if schema["properties"].(map[string]any)["conclusion"] == nil {
+				t.Fatal("negotiated conclusion capability did not publish its input schema")
 			}
 		}
 		if item["id"] == "e2e.init" {

@@ -107,6 +107,10 @@ def test_e2e_renders_for_every_skill_profile(key, profile, prefix, script_type, 
     assert "e2e.scope-add" in text and "e2e.close" in text
     assert "e2e.compact" in text and "e2e.task-show" in text
     assert "e2e.desktop-gui-evidence.v1" in text
+    assert "e2e.final-conclusion.v1" in text
+    assert "data.final_conclusion" in text
+    for field in ("verdict.scope_boundary", "done_summary", "not_done_and_gaps", "next_actions"):
+        assert field in text
     for field in ("surface: desktop_gui", "before_screenshot_ref", "after_screenshot_ref", "readback_refs", "process_id", "pywinauto"):
         assert field in text
     assert "omit `desktop_gui` from the nonpassing" in text
@@ -146,6 +150,10 @@ def test_e2e_command_based_rendering(key, extension, tmp_path):
     assert "{{specify-subcmd:" not in text
     assert "e2e.task-accept" in text and "e2e.review-submit" in text
     assert "e2e.desktop-gui-evidence.v1" in text
+    assert "e2e.final-conclusion.v1" in text
+    assert "data.final_conclusion" in text
+    for field in ("verdict.scope_boundary", "done_summary", "not_done_and_gaps", "next_actions"):
+        assert field in text
     assert "surface: desktop_gui" in text and "before_screenshot_ref" in text
     assert "--include-schema" in text
 

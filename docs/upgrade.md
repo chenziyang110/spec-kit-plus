@@ -125,6 +125,17 @@ explicitly says the file is user-owned.
 
 Refresh the project's managed Skills and fixed runtime with the normal `specify init . --ai <agent>` upgrade route. Confirm the runtime advertises `e2e.desktop-gui-evidence.v1`. A previously accepted desktop GUI readiness or execution result without the new actual-window evidence is not a passing proof: follow `e2e status` and its evidence-backed reopen action for the affected Stage 3/4 task. Preserve old attempts and unaffected scopes; collect current native interaction evidence rather than rewriting old records. See [desktop GUI execution](sp-e2e.md#native-desktop-gui-evidence-gate).
 
+### Completing an older E2E report
+
+After refreshing the managed Skills and fixed runtime, confirm
+`e2e.final-conclusion.v1` with `api ensure`. Previously closed runs remain
+historical receipts. If an active run already has an accepted Stage 7 report
+without the new conclusion, inspect the missing-report recovery returned by
+`e2e close`: reopen only its report task, add the four user-facing sections,
+and independently accept that revised report. Retain all current execution,
+audit and other scoped acceptances; do not rerun a build or test just to finish
+the summary. See [Final conclusion](sp-e2e.md#final-conclusion-stage-7).
+
 ### Recovering an interrupted cognition closeout
 
 Upgrading the CLI alone does not replace a project's pinned binary. After

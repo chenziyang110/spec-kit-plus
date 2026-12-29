@@ -276,6 +276,12 @@ def test_runtime_installers_require_artifact_and_workflow_capabilities() -> None
         assert capability in shell
         assert capability.replace(".", r"\.") in powershell
 
+    assert "final-conclusion.v1" in shell
+    assert "e2e.final-conclusion.v1" in powershell
+    for filename in ("release.yml", "release-specify-runtime.yml"):
+        content = (ROOT / ".github" / "workflows" / filename).read_text(encoding="utf-8")
+        assert '"e2e.final-conclusion.v1"' in content
+
     assert "Downloaded binary version" in shell
     assert "Downloaded latest binary has no concrete release version" in shell
     assert "Downloaded binary reports inconsistent release provenance" in shell

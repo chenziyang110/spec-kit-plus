@@ -56,7 +56,7 @@ jobs:
         working-directory: tools/specify-runtime
         run: >-
           go test -count=1 . ./internal/cli ./internal/specvalidate
-          -run '^(TestProactive|TestAdmissionDoesNotQueue|TestCloseoutBaselineRecoveryArgv|TestBoundNativeActivityGreenfieldDebt|TestLegacyGreenfieldExactDebtReplay|TestLegacyCommittedGreenfieldWithoutNativeProof|TestBoundDoGreenfieldDebt|TestGreenfieldQuickRequiresJoinedOwner|TestSourceEvidenceProjectRootAlias|TestDoPrepareDeclaredFileArguments|TestDoPrepareArtifactPathExceptionPreservesSafetyRules|TestIssue173LegacyQueueReplaysAdoptionInOrder|TestIssue174JoinedImplementGreenfieldCloseout|TestIssue174RuntimeArgvSelectsCrossProjectRuntime)'
+          -run '^(TestProactive|TestAdmissionDoesNotQueue|TestCloseoutBaselineRecoveryArgv|TestBoundNativeActivityGreenfieldDebt|TestLegacyGreenfieldExactDebtReplay|TestLegacyCommittedGreenfieldWithoutNativeProof|TestBoundDoGreenfieldDebt|TestGreenfieldQuickRequiresJoinedOwner|TestSourceEvidenceProjectRootAlias|TestDoPrepareDeclaredFileArguments|TestDoPrepareArtifactPathExceptionPreservesSafetyRules|TestIssue173LegacyQueueReplaysAdoptionInOrder|TestIssue174JoinedImplementGreenfieldCloseout|TestIssue174RuntimeArgvSelectsCrossProjectRuntime|TestIssue175)'
       - name: Install test dependencies
         run: uv sync --extra test
       - name: Check new install, in-place upgrade and native hooks

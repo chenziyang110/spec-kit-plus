@@ -98,6 +98,42 @@ func e2eTestPrepareSubmission(t *testing.T, root, id, outcome string, extra ...s
 		row["reproduction"], row["preconditions"], row["evidence_refs"] = "Open fixture, save, reopen, inspect readback", "Isolated test account and reset fixture", []any{evidence}
 	}
 	e2eTestFile(t, root, "tests/e2e/"+strings.ToLower(id)+".md", "Complete stage report for "+id+"\n")
+	if _, report := input["conclusion"]; report {
+		var state e2eState
+		raw, err := os.ReadFile(filepath.Join(root, ".planning/e2e/run-1/state.json"))
+		if err != nil || json.Unmarshal(raw, &state) != nil {
+			t.Fatalf("fixture report lacks current state: %v", err)
+		}
+		level := "FAIL"
+		if outcome == "blocked" {
+			level = "BLOCKED"
+		}
+		if outcome == "pass" {
+			level = "PASS"
+			if state.Mode == "planning" {
+				level = "PLANNING-ONLY"
+			}
+			index, err := e2eTaskIndex(&state, id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, prior := range state.Tasks {
+				if prior.Contract.Stage < 7 && prior.Status != "not_requested" && e2eOverlap(prior.Contract.ScopeIDs, state.Tasks[index].Contract.ScopeIDs) && (prior.Status != "accepted" || prior.Outcome != "pass") {
+					level = "FAIL"
+					if prior.Status != "accepted" {
+						level = "BLOCKED"
+					}
+					break
+				}
+			}
+		}
+		input["conclusion"] = map[string]any{
+			"verdict":           map[string]any{"level": level, "scope_boundary": "Only the exact assigned fixture scopes and observed test evidence; no release approval."},
+			"done_summary":      "Independent report of the observed fixture outcome and exact recorded rows.",
+			"not_done_and_gaps": "All nonpassing or unrun requested rows remain explicitly unresolved in the report; no out-of-scope claim.",
+			"next_actions":      []any{map[string]any{"owner": "leader", "action": "Inspect the scoped report and resume unresolved checks or hand off for review.", "unblock": "Current independently inspected evidence.", "resume": "specify-runtime e2e status --run-id run-1"}},
+		}
+	}
 	return input
 }
 
@@ -166,6 +202,7 @@ func TestE2EFullSevenStageClosureAndDriftInvalidation(t *testing.T) {
 	if closed["status"] != "complete" || closed["product_pass"] != true {
 		t.Fatalf("wrong closure: %v", closed)
 	}
+	e2eTestConclusion(t, root, closed, "PASS")
 	e2eTestFile(t, root, "tests/e2e/s1.md", "Changed producer bytes; old consumers are no longer valid.\n")
 	code, result := e2eTestCall(t, root, "close", "--run-id", "run-1", "--leader-id", "leader", "--outcome", "pass", "--expected-revision", e2eTestRevision(t, root))
 	if code == 0 {
@@ -190,6 +227,10 @@ func TestE2EPlanningClosureNeverClaimsExecutionPass(t *testing.T) {
 	closed := e2eTestMutation(t, root, "close", "--leader-id", "leader", "--outcome", "pass")
 	if closed["status"] != "planning-complete" || closed["product_pass"] != false {
 		t.Fatalf("planning misreported execution: %v", closed)
+	}
+	e2eTestConclusion(t, root, closed, "PLANNING-ONLY")
+	if !strings.Contains(closed["final_conclusion"].(map[string]any)["not_done_and_gaps"].(string), "S4") {
+		t.Fatal("planning conclusion concealed the unrequested execution stage")
 	}
 }
 
@@ -447,7 +488,16 @@ func TestE2EAllAcceptedFailureReportClosesAsReported(t *testing.T) {
 		if stage == 4 {
 			outcome = "failed"
 		}
-		e2eTestStartAndSubmit(t, root, id, outcome)
+		if stage == 7 {
+			input := e2eTestPrepareSubmission(t, root, id, outcome)
+			conclusion := input["conclusion"].(map[string]any)
+			conclusion["verdict"].(map[string]any)["level"] = "PARTIAL"
+			conclusion["done_summary"] = "A subset of execution acceptance rows was independently accepted as passing."
+			conclusion["not_done_and_gaps"] = "Stage S4 overall failed; the complete execution scope is not a pass."
+			e2eTestMutation(t, root, "task-submit", "--task-id", id, "--worker-id", "worker-"+id, "--result-json", e2eTestJSON(t, input))
+		} else {
+			e2eTestStartAndSubmit(t, root, id, outcome)
+		}
 		e2eTestReviewAndAccept(t, root, id)
 	}
 	code, _ := e2eTestCall(t, root, "close", "--run-id", "run-1", "--leader-id", "leader", "--outcome", "pass", "--expected-revision", e2eTestRevision(t, root))
@@ -458,6 +508,7 @@ func TestE2EAllAcceptedFailureReportClosesAsReported(t *testing.T) {
 	if closed["status"] != "reported" || closed["product_pass"] != false {
 		t.Fatalf("accepted failure report misclassified: %v", closed)
 	}
+	e2eTestConclusion(t, root, closed, "PARTIAL")
 	_, status := e2eTestCall(t, root, "status", "--run-id", "run-1")
 	argv := e2eTestNextArgv(t, status)
 	if argv[2] != "reopen" || optionValue(argv, "--task-id", "") != "S4" {
@@ -487,7 +538,19 @@ func e2eTestNextArgv(t *testing.T, envelope map[string]any) []string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if argv[0] != projectLocalRuntimeInvocation(cwd, executable) || argv[1] != "e2e" {
+	expected := projectLocalRuntimeInvocation(cwd, executable)
+	if target := optionValue(argv, "--project-root", ""); filepath.IsAbs(target) {
+		relative, err := filepath.Rel(target, cwd)
+		if err != nil || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
+			// An explicit different project must never inherit the caller's
+			// fixed runtime. Test projects need not have a fixed binary.
+			expected = fixedProjectRuntime(target)
+			if expected == "" {
+				expected = executable
+			}
+		}
+	}
+	if argv[0] != expected || argv[1] != "e2e" {
 		t.Fatalf("continuation escaped the E2E owner: %v", argv)
 	}
 	return argv
