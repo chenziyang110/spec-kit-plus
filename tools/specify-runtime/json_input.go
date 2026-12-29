@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -46,7 +47,13 @@ func resolveAgentJSONInputBytes(raw, projectRoot, label string) ([]byte, error) 
 }
 
 func resolveJSONInputBytesFrom(raw, projectRoot, label, inputFlag string, stdin io.Reader) ([]byte, error) {
-	return resolveFileBackedInputBytesFrom(raw, projectRoot, label, inputFlag, stdin, maxAgentJSONInputBytes)
+	data, err := resolveFileBackedInputBytesFrom(raw, projectRoot, label, inputFlag, stdin, maxAgentJSONInputBytes)
+	if err != nil {
+		return nil, err
+	}
+	// A Windows shell may prepend a UTF-8 encoding signature. Only consume a
+	// single leading BOM for JSON, never markers inside content or text input.
+	return bytes.TrimPrefix(data, []byte("\xef\xbb\xbf")), nil
 }
 
 func resolveTextInputBytes(raw, projectRoot, label, inputFlag string) ([]byte, error) {

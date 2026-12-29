@@ -1,6 +1,8 @@
 package runtime
 
 import (
+	"errors"
+	"os/exec"
 	"path/filepath"
 	"strings"
 )
@@ -17,11 +19,32 @@ func GitAvailable(root string) bool {
 }
 
 func GitHead(root string) (string, error) {
-	data, err := CommandOutput(root, nil, "git", "rev-parse", "HEAD")
+	data, err := CommandOutput(root, nil, "git", "rev-parse", "--verify", "HEAD^{commit}")
 	if err != nil {
 		return "", err
 	}
 	return strings.TrimSpace(string(data)), nil
+}
+
+// GitUnbornHead reports a valid symbolic HEAD whose branch does not yet
+// exist. A broken ref or a ref pointing to a missing commit is not unborn.
+func GitUnbornHead(root string) bool {
+	data, err := CommandOutput(root, nil, "git", "symbolic-ref", "--quiet", "HEAD")
+	ref := strings.TrimSpace(string(data))
+	if err != nil || !strings.HasPrefix(ref, "refs/heads/") {
+		return false
+	}
+	if _, err := CommandOutput(root, nil, "git", "check-ref-format", ref); err != nil {
+		return false
+	}
+	// If HEAD resolves but HEAD^{commit} does not, the referenced object is
+	// missing or invalid, not an empty repository.
+	if _, err := CommandOutput(root, nil, "git", "rev-parse", "--verify", "HEAD"); err == nil {
+		return false
+	}
+	_, err = CommandOutput(root, nil, "git", "show-ref", "--verify", "--quiet", "--", ref)
+	var exitErr *exec.ExitError
+	return errors.As(err, &exitErr) && exitErr.ExitCode() == 1
 }
 
 func GitBranch(root string) (string, error) {

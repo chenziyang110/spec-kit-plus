@@ -25,6 +25,7 @@ type e2eScope struct {
 	ID        string `json:"id"`
 	Target    string `json:"target"`
 	Operation string `json:"operation"`
+	Surface   string `json:"surface,omitempty"`
 }
 type e2eCriterion struct {
 	ID        string `json:"id"`
@@ -128,15 +129,16 @@ type e2eTaskContract struct {
 	Scope          []e2eScope  `json:"scope"`
 }
 type e2eCheck struct {
-	ScopeID       string   `json:"scope_id"`
-	AcceptanceID  string   `json:"acceptance_id"`
-	Status        string   `json:"status"`
-	Expected      string   `json:"expected"`
-	Actual        string   `json:"actual"`
-	Reproduction  string   `json:"reproduction"`
-	Preconditions string   `json:"preconditions"`
-	EvidenceRefs  []string `json:"evidence_refs"`
-	Method        string   `json:"method,omitempty"`
+	ScopeID       string         `json:"scope_id"`
+	AcceptanceID  string         `json:"acceptance_id"`
+	Status        string         `json:"status"`
+	Expected      string         `json:"expected"`
+	Actual        string         `json:"actual"`
+	Reproduction  string         `json:"reproduction"`
+	Preconditions string         `json:"preconditions"`
+	EvidenceRefs  []string       `json:"evidence_refs"`
+	Method        string         `json:"method,omitempty"`
+	DesktopGUI    *e2eDesktopGUI `json:"desktop_gui,omitempty"`
 }
 type e2eSubmissionInput struct {
 	PacketSHA256 string          `json:"packet_sha256"`
@@ -361,7 +363,7 @@ func (service *e2eService) run(action string, args []string) (env Envelope) {
 		return service.failureWithState("blocked", "immutable E2E evidence is corrupt; restore the exact original bytes before recovery", &state, nil)
 	}
 	if len(stale) > 0 {
-		ids := e2eInvalidate(&state, stale, "bound source, output, review or evidence bytes changed")
+		ids := e2eInvalidate(&state, stale, "bound source, output, review/evidence bytes or evidence requirements changed")
 		event := map[string]any{"schema_version": "e2e-invalidation-v1", "run_id": state.RunID, "from_revision": state.Revision, "diagnostics": service.diagnostics, "invalidated_task_ids": ids}
 		ref, raw, err := service.snapshot(event)
 		if err != nil {
@@ -443,7 +445,7 @@ func (service *e2eService) status() Envelope {
 	}
 	if len(stale) > 0 {
 		ids := e2eInvalidate(&state, stale, "read-only status detected stale bindings")
-		env := service.failureWithState("blocked", "E2E has stale artifacts; no previous acceptance may be consumed", &state, nil)
+		env := service.failureWithState("blocked", "E2E has stale or incomplete evidence; affected previous acceptance may not be consumed", &state, nil)
 		env.Data["stale_task_ids"], env.Data["state_mutated"] = ids, false
 		return env
 	}
@@ -550,7 +552,7 @@ func (service *e2eService) taskSubmit(state *e2eState, args []string) Envelope {
 	if asString(workerResult["task_id"]) != task.Contract.ID || asString(workerResult["packet_id"]) != task.Packet.SHA256 || asString(workerResult["status"]) == "pending" || strings.TrimSpace(asString(workerResult["summary"])) == "" {
 		return service.rejectWorkerSubmission(state, task, input, "WorkerTaskResult must match the task and exact packet, with a real non-pending result", nil, inputBytes)
 	}
-	evidence, allPass, err := service.validateChecks(task.Contract, input.Checks, false)
+	evidence, allPass, err := service.validateChecks(task.Contract, packet.Scope, input.Checks, false)
 	if err != nil {
 		return service.rejectWorkerSubmission(state, task, input, "every assigned scope/acceptance row requires reproducible evidence", err, inputBytes)
 	}
@@ -657,7 +659,7 @@ func (service *e2eService) reviewSubmit(state *e2eState, args []string) Envelope
 	if input.ReviewPacketSHA256 != task.ReviewPacket.SHA256 || input.SubmissionSHA256 != task.Submission.SHA256 {
 		return service.failureWithState("invalid", "review does not bind the exact current request and submission", state, nil)
 	}
-	evidence, allPass, err := service.validateChecks(task.Contract, input.Checks, true)
+	evidence, allPass, err := service.validateChecks(task.Contract, nil, input.Checks, true)
 	if err != nil {
 		return service.failureWithState("invalid", "review must account for every acceptance row", state, err)
 	}
@@ -911,6 +913,9 @@ func e2eValidatePlan(input e2ePlanInput) error {
 	for _, scope := range input.Scope {
 		if !e2eIDPattern.MatchString(scope.ID) || scopes[scope.ID] || strings.TrimSpace(scope.Target) == "" || strings.TrimSpace(scope.Operation) == "" {
 			return fmt.Errorf("scope entries require unique IDs, target and operation: %s", scope.ID)
+		}
+		if scope.Surface != "" && !e2eContains([]string{"desktop_gui", "other"}, scope.Surface) {
+			return fmt.Errorf("scope %s has unsupported surface %q; use desktop_gui or other", scope.ID, scope.Surface)
 		}
 		scopes[scope.ID] = true
 	}
@@ -1243,9 +1248,17 @@ func (service *e2eService) verifyTask(state *e2eState, index int) error {
 	if err := service.verifyBindings(submission.Evidence, e2eEvidenceRefs(submission.Checks)); err != nil {
 		return e2eBindingContext(err, "evidence_drift", task.Contract.ID)
 	}
-	_, allPass, err := service.validateChecks(task.Contract, submission.Checks, false)
-	if err != nil || (submission.Outcome == "pass" && (!allPass || asString(submission.WorkerResult["status"]) != "success" || len(asStringList(submission.WorkerResult["blockers"])) != 0)) {
-		return fmt.Errorf("submission acceptance rows changed: %v", err)
+	_, allPass, err := service.validateChecks(task.Contract, packet.Scope, submission.Checks, false)
+	if err != nil {
+		// Missing desktop GUI proof in a historical submission is a
+		// recoverable policy/evidence gap rather than immutable corruption.
+		if gap, ok := err.(*e2eBindingError); ok && gap.Kind == "desktop_gui_evidence_required" {
+			gap.Path, gap.ExpectedSHA256, gap.ObservedSHA256 = task.Submission.Ref, task.Submission.SHA256, service.observed[task.Submission.Ref]
+		}
+		return fmt.Errorf("submission acceptance rows changed: %w", err)
+	}
+	if submission.Outcome == "pass" && (!allPass || asString(submission.WorkerResult["status"]) != "success" || len(asStringList(submission.WorkerResult["blockers"])) != 0) {
+		return fmt.Errorf("submission acceptance rows no longer support passing outcome")
 	}
 	if task.ReviewPacket.Ref == "" {
 		if task.Status != "submitted" {
@@ -1279,7 +1292,7 @@ func (service *e2eService) verifyTask(state *e2eState, index int) error {
 	if err := service.verifyBindings(review.Evidence, e2eEvidenceRefs(review.Checks)); err != nil {
 		return e2eBindingContext(err, "review_evidence_drift", task.Contract.ID)
 	}
-	_, reviewPass, err := service.validateChecks(task.Contract, review.Checks, true)
+	_, reviewPass, err := service.validateChecks(task.Contract, nil, review.Checks, true)
 	if err != nil || (!reviewPass && task.Status != "rejected") {
 		return fmt.Errorf("independent review did not pass every row: %v", err)
 	}
@@ -1299,7 +1312,7 @@ func (service *e2eService) verifyTask(state *e2eState, index int) error {
 	return nil
 }
 
-func (service *e2eService) validateChecks(task e2eTaskSpec, checks []e2eCheck, review bool) ([]e2eBinding, bool, error) {
+func (service *e2eService) validateChecks(task e2eTaskSpec, scopes []e2eScope, checks []e2eCheck, review bool) ([]e2eBinding, bool, error) {
 	expected := map[string]bool{}
 	for _, scope := range task.ScopeIDs {
 		for _, criterion := range task.Acceptance {
@@ -1349,7 +1362,13 @@ func (service *e2eService) validateChecks(task e2eTaskSpec, checks []e2eCheck, r
 		return nil, false, fmt.Errorf("missing %d assigned acceptance rows: %s", len(expected), strings.Join(missing, ", "))
 	}
 	evidence, err := service.bindFiles(e2eEvidenceRefs(checks))
-	return evidence, allPass, err
+	if err != nil {
+		return nil, false, err
+	}
+	if err := service.validateDesktopGUIChecks(task, scopes, checks, evidence, review); err != nil {
+		return nil, false, err
+	}
+	return evidence, allPass, nil
 }
 
 func e2eEvidenceRefs(checks []e2eCheck) []string {
@@ -1954,7 +1973,7 @@ func (service *e2eService) argv(state *e2eState, action string, extra ...string)
 }
 
 func e2eSubmissionTemplate(packet e2ePacket, ref e2eRef) map[string]any {
-	return map[string]any{"packet_sha256": ref.SHA256, "outcome": "<pass|failed|blocked>", "worker_result": map[string]any{"task_id": packet.TaskID, "packet_id": ref.SHA256, "status": "pending", "summary": "<actual worker result>", "validation_results": []any{}}, "checks": e2eCheckTemplate(packet.Contract, false)}
+	return map[string]any{"packet_sha256": ref.SHA256, "outcome": "<pass|failed|blocked>", "worker_result": map[string]any{"task_id": packet.TaskID, "packet_id": ref.SHA256, "status": "pending", "summary": "<actual worker result>", "validation_results": []any{}}, "checks": e2eCheckTemplate(packet.Contract, false, packet.Scope)}
 }
 
 // The enclosing E2E packet owns attempt/target/digest bindings. This nested view
@@ -2134,13 +2153,15 @@ func normalizeE2EWorkerResult(raw []byte, outcome string) (map[string]any, error
 	return normalized, nil
 }
 
-func e2eCheckTemplate(task e2eTaskSpec, review bool) []any {
+func e2eCheckTemplate(task e2eTaskSpec, review bool, packetScopes ...[]e2eScope) []any {
 	rows := []any{}
 	for _, scope := range task.ScopeIDs {
 		for _, criterion := range task.Acceptance {
 			row := map[string]any{"scope_id": scope, "acceptance_id": criterion.ID, "status": "<passed|failed|blocked|skipped|not_run>", "expected": criterion.Criterion, "actual": "", "reproduction": "", "preconditions": "", "evidence_refs": []string{}}
 			if review {
 				row["status"], row["method"] = "<passed|failed>", "<inspected|replayed>"
+			} else if len(packetScopes) > 0 && e2eDesktopGUIRequired(task.Stage, packetScopes[0], scope) {
+				row["desktop_gui"] = e2eDesktopGUITemplate(task.Stage)
 			}
 			rows = append(rows, row)
 		}

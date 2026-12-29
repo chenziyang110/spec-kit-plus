@@ -66,6 +66,11 @@ files independently, not through the application's readback method.
 These are real Tk event-loop/filesystem integration tests. They drive widget
 events and inspect widget state; they are **not** evidence of model perception.
 No project must adopt Tk or install this fixture to use `sp-e2e`.
+Under the desktop GUI evidence gate, those widget-driven checks without
+native-window PNGs and bound action/readback records are component/integration
+evidence only; they do not satisfy a declared desktop GUI execution pass.
+Historical sample results remain auditable without retroactively calling them
+visual passes. See the [desktop evidence gate](sp-e2e.md#native-desktop-gui-evidence-gate).
 
 ## Visual-model execution is a separate lane
 

@@ -268,7 +268,14 @@ func validateHookArtifacts(args []string) Envelope {
 	if command == "" || featureDir == "" {
 		return NewEnvelope("usage-error", "--command and --feature-dir are required")
 	}
-	root, displayFeature, err := hookFeaturePath(optionValue(args, "--project-root", "."), featureDir)
+	// Artifact validators read paths relative to the same canonical root used
+	// to resolve the feature. Passing "." alongside an absolute feature path
+	// makes filepath.Rel fail and can turn a drive prefix into a path segment.
+	projectRoot, err := absProjectRoot(optionValue(args, "--project-root", "."))
+	if err != nil {
+		return hookBlocked(command, featureDir, err)
+	}
+	featurePath, displayFeature, err := hookFeaturePathInRoot(projectRoot, featureDir)
 	if err != nil {
 		return hookBlocked(command, featureDir, err)
 	}
@@ -277,7 +284,7 @@ func validateHookArtifacts(args []string) Envelope {
 		return NewEnvelope("usage-error", fmt.Sprintf("unsupported hook command %q", command))
 	}
 	if command == "implement" {
-		if workflow := NewWorkflowService(optionValue(args, "--project-root", ".")).Show(WorkflowShowRequest{FeatureDir: displayFeature}); workflow.Status == "ok" {
+		if workflow := NewWorkflowService(projectRoot).Show(WorkflowShowRequest{FeatureDir: displayFeature}); workflow.Status == "ok" {
 			required = append(append([]hookRequiredArtifact{}, required...), hookRequiredArtifact{path: "implementation-handoff.json", kind: "file"})
 		}
 	}
@@ -285,7 +292,7 @@ func validateHookArtifacts(args []string) Envelope {
 	typeErrors := []string{}
 	checked := []string{}
 	for _, artifact := range required {
-		path := filepath.Join(root, filepath.FromSlash(artifact.path))
+		path := filepath.Join(featurePath, filepath.FromSlash(artifact.path))
 		info, statErr := os.Stat(path)
 		checked = append(checked, artifact.path)
 		if statErr != nil {
@@ -318,7 +325,7 @@ func validateHookArtifacts(args []string) Envelope {
 		env.Data["errors"] = typeErrors
 		return env
 	}
-	semantic := validateHookArtifactSemantics(optionValue(args, "--project-root", "."), root, displayFeature, command)
+	semantic := validateHookArtifactSemantics(projectRoot, featurePath, displayFeature, command)
 	if semantic.Status != "ok" && semantic.Status != "warn" && semantic.Status != "repaired" {
 		if semantic.Data["missing"] == nil {
 			semantic.Data["missing"] = []string{}
@@ -390,15 +397,18 @@ func validateHookCommit(args []string) Envelope {
 }
 
 func hookFeaturePath(projectRoot, featureDir string) (string, string, error) {
-	root, err := filepath.Abs(projectRoot)
+	root, err := absProjectRoot(projectRoot)
 	if err != nil {
 		return "", "", err
 	}
-	root, err = filepath.EvalSymlinks(root)
-	if err != nil {
-		return "", "", err
-	}
+	return hookFeaturePathInRoot(root, featureDir)
+}
+
+// hookFeaturePathInRoot checks a feature path within an already canonicalized
+// project root.
+func hookFeaturePathInRoot(root, featureDir string) (string, string, error) {
 	var target string
+	var err error
 	if filepath.IsAbs(featureDir) || filepath.VolumeName(featureDir) != "" {
 		target, err = filepath.Abs(featureDir)
 		if err != nil {

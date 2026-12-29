@@ -403,13 +403,21 @@ func unknownPathDispositions(items []changes.Change) []UnknownPathDisposition {
 		if item.KnownToRuntime {
 			continue
 		}
+		allowed := []string{"adoptable", "review_only", "ignored", "blocking_known_unknown"}
+		reason := plannerReason(item)
+		if item.Operation == changemodel.OperationDelete || item.Operation == changemodel.OperationRename {
+			// Without source coverage there is no graph endpoint to delete or
+			// move. Do not advertise a disposition the update cannot execute.
+			allowed = allowed[1:]
+			reason = append(reason, "delete or rename requires existing source path coverage")
+		}
 		out = append(out, UnknownPathDisposition{
 			Path:                  item.Path,
 			ChangeLevel:           item.ChangeLevel,
-			AllowedDispositions:   []string{"adoptable", "review_only", "ignored", "blocking_known_unknown"},
+			AllowedDispositions:   allowed,
 			AgentDisposition:      nil,
 			RequiredAgentDecision: true,
-			PlannerReason:         plannerReason(item),
+			PlannerReason:         reason,
 		})
 	}
 	sort.Slice(out, func(i, j int) bool {

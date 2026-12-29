@@ -129,16 +129,23 @@ func Run(paths rt.Paths, input Input) (Payload, error) {
 		return payload, nil
 	}
 
+	explicitOnly := len(input.ExplicitPaths) > 0 && !input.IncludeWorkingTree && !input.IncludeUntracked
 	head := strings.TrimSpace(input.Head)
+	unbornHead := false
 	if head == "" {
 		var headErr error
 		head, headErr = rt.GitHead(paths.Root)
 		if headErr != nil {
-			payload.Status = "blocked"
-			payload.Readiness = rt.BlockedReadiness
-			payload.NextAction = nextBlocked
-			payload.Errors = []string{"git repository unavailable"}
-			return payload, nil
+			// A first implementation may own exact paths before the first
+			// Git commit. Those paths require no committed-range diff.
+			unbornHead = explicitOnly && strings.TrimSpace(input.Since) == "" && rt.GitUnbornHead(paths.Root)
+			if !unbornHead {
+				payload.Status = "blocked"
+				payload.Readiness = rt.BlockedReadiness
+				payload.NextAction = nextBlocked
+				payload.Errors = []string{"git repository unavailable"}
+				return payload, nil
+			}
 		}
 	}
 	baseline := strings.TrimSpace(input.Since)
@@ -147,12 +154,13 @@ func Run(paths rt.Paths, input Input) (Payload, error) {
 	}
 	payload.HeadCommit = head
 	payload.BaselineCommit = baseline
-	if baseline == "" {
+	if unbornHead {
+		payload.Warnings = append(payload.Warnings, "unborn git HEAD; planning only explicit paths without a committed range")
+	} else if baseline == "" {
 		payload.Warnings = append(payload.Warnings, "no refresh git baseline recorded; using working tree status only")
 	}
 
 	merged := map[string]*mergedChange{}
-	explicitOnly := len(input.ExplicitPaths) > 0 && !input.IncludeWorkingTree && !input.IncludeUntracked
 	if baseline != "" && head != "" && !explicitOnly {
 		entries, err := rt.GitDiffNameStatus(paths.Root, baseline, head)
 		if err != nil {

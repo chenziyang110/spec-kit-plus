@@ -310,13 +310,6 @@ func parseTaskScope(data []byte) (TaskScope, error) {
 	default:
 		return scope, fmt.Errorf("unsupported current task packet contract; recompile through its owning native/Python route")
 	}
-	for _, list := range [][]string{scope.ReadScope, scope.WriteScope} {
-		for _, value := range list {
-			if _, err := scopePath(value); err != nil {
-				return scope, fmt.Errorf("invalid concrete task scope %q: %w", value, err)
-			}
-		}
-	}
 	scope.ReadScope, scope.WriteScope, scope.AffectedPaths = scopeStrings(scope.ReadScope), scopeStrings(scope.WriteScope), []string{}
 	if len(scope.ReadScope)+len(scope.WriteScope) == 0 {
 		return scope, fmt.Errorf("task packet requires a non-empty concrete read or write scope")
@@ -327,11 +320,27 @@ func parseTaskScope(data []byte) (TaskScope, error) {
 func scopePathArray(raw json.RawMessage, label string) ([]string, error) {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 || trimmed[0] != '[' {
-		return nil, fmt.Errorf("%s requires an explicit array of concrete paths", label)
+		return nil, fmt.Errorf("%s requires an explicit array of paths or bounded subtrees", label)
 	}
 	var paths []string
 	if err := json.Unmarshal(trimmed, &paths); err != nil {
 		return nil, fmt.Errorf("invalid %s: expected an array of strings", label)
+	}
+	for index, value := range paths {
+		// Unlike packet and evidence file paths, declared task scopes can use a
+		// terminal /** (or legacy /*) with recursive directory semantics, as the
+		// Work guard does. Strip exactly one suffix; reject all remaining globs.
+		root := value
+		if strings.HasSuffix(root, "/**") {
+			root = strings.TrimSuffix(root, "/**")
+		} else if strings.HasSuffix(root, "/*") {
+			root = strings.TrimSuffix(root, "/*")
+		}
+		concrete, err := scopePath(root)
+		if err != nil {
+			return nil, fmt.Errorf("invalid %s[%d] %q: use a concrete repository-relative path or bounded terminal /** subtree: %w", label, index, value, err)
+		}
+		paths[index] = concrete
 	}
 	return paths, nil
 }

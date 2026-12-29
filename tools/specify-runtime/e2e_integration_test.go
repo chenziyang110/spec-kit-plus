@@ -25,7 +25,7 @@ func e2ePublicCall(t *testing.T, args ...string) (int, map[string]any) {
 }
 
 func TestE2EPublicDiscoveryAndPublishedSchemasAreExecutable(t *testing.T) {
-	expected := []string{"e2e.init", "e2e.status", "e2e.task-show", "e2e.compact", "e2e.scope-add", "e2e.task-start", "e2e.task-submit", "e2e.review-start", "e2e.review-submit", "e2e.task-accept", "e2e.reopen", "e2e.close"}
+	expected := []string{"e2e.init", "e2e.status", "e2e.task-show", "e2e.compact", e2eDesktopGUICapability, "e2e.scope-add", "e2e.task-start", "e2e.task-submit", "e2e.review-start", "e2e.review-submit", "e2e.task-accept", "e2e.reopen", "e2e.close"}
 	code, response := e2ePublicCall(t, "api", "ensure", "--capabilities", strings.Join(expected, ","), "--format", "json")
 	if code != 0 {
 		t.Fatalf("E2E cannot be negotiated: %v", response)
@@ -50,7 +50,18 @@ func TestE2EPublicDiscoveryAndPublishedSchemasAreExecutable(t *testing.T) {
 		if schema["additionalProperties"] != false || item["side_effect"] == "" || !strings.Contains(item["usage"].(string), "--run-id") {
 			t.Fatalf("incomplete runtime contract: %v", item)
 		}
+		if item["id"] == "e2e.task-submit" {
+			row := schema["properties"].(map[string]any)["checks"].(map[string]any)["items"].(map[string]any)
+			desktop := row["properties"].(map[string]any)["desktop_gui"].(map[string]any)
+			if desktop["type"] != "object" || desktop["properties"].(map[string]any)["before_screenshot_ref"] == nil {
+				t.Fatalf("desktop GUI result schema missing: %v", desktop)
+			}
+		}
 		if item["id"] == "e2e.init" {
+			scope := schema["properties"].(map[string]any)["scope"].(map[string]any)["items"].(map[string]any)["properties"].(map[string]any)
+			if scope["surface"] == nil {
+				t.Fatalf("desktop surface schema missing: %v", scope)
+			}
 			root := t.TempDir()
 			e2eTestFile(t, root, "request.md", "Cover the declared web save operation, including all seven stage outputs.")
 			plan := schema["examples"].([]any)[0]

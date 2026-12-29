@@ -374,7 +374,7 @@ def test_published_schemas_match_valid_book_and_trace(book, tmp_path):
         Draft202012Validator.check_schema(schemas[kind])
         Draft202012Validator(schemas[kind]).validate(instance)
     assert set(schemas["book"]["properties"]) == set(book)
-    assert set(schemas["book"]["properties"]["operations"]["items"]["properties"]) == set(book["operations"][0])
+    assert set(schemas["book"]["properties"]["operations"]["items"]["properties"]) == set(book["operations"][0]) | {"surface"}
 
 
 def test_schema_is_discoverable_without_a_project():
@@ -395,3 +395,141 @@ def test_observed_actions_must_preserve_planned_event_order(book, tmp_path):
     trace["results"][1]["attempts"][0]["steps"].reverse()
     with pytest.raises(e2e.ScenarioError, match="observed step order"):
         e2e.audit(book, trace, tmp_path)
+
+
+
+@pytest.mark.parametrize("surface", [None, "other"])
+def test_desktop_gui_target_rejects_a_static_only_pass(book, tmp_path, surface):
+    if surface is not None:
+        book["operations"][0]["surface"] = surface
+    trace = trace_for(book, tmp_path)
+    trace["target"] = "Windows desktop"
+    with pytest.raises(e2e.ScenarioError, match="desktop_gui.*required"):
+        e2e.audit(book, trace, tmp_path)
+
+
+def test_declared_desktop_gui_operation_requires_window_evidence(book, tmp_path):
+    book["operations"][0]["surface"] = "desktop_gui"
+    trace = trace_for(book, tmp_path)
+    with pytest.raises(e2e.ScenarioError, match="desktop_gui.*required"):
+        e2e.audit(book, trace, tmp_path)
+
+
+def desktop_trace_for(book, root):
+    # Generate structurally valid *synthetic* PNGs for the metadata checker.
+    # These are not screenshots of an actual application or evidence of GUI execution.
+    import struct
+    import zlib
+
+    def png_chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+    def png_evidence(identity, captured_at):
+        path = f"test-results/{identity}.png"
+        image = (b"\x89PNG\r\n\x1a\n"
+                 + png_chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 2, 0, 0, 0))
+                 + png_chunk(b"IDAT", zlib.compress(b"\0\x11\x22\x33"))
+                 + png_chunk(b"IEND", b""))
+        (root / path).write_bytes(image)
+        return {"id": identity, "kind": "visual", "path": path,
+                "captured_at": captured_at, "sha256": hashlib.sha256(image).hexdigest()}
+
+    trace = trace_for(book, root)
+    trace["target"] = "desktop-gui"
+    for index, result in enumerate(trace["results"]):
+        before = png_evidence(f"before-{index}", "2026-09-29T01:00:10Z")
+        after = png_evidence(f"after-{index}", "2026-09-29T01:00:40Z")
+        trace["evidence"].extend([before, after])
+        attempt = result["attempts"][0]
+        attempt["steps"][0]["evidence_ids"].append(before["id"])
+        attempt["steps"][-1]["evidence_ids"].append(after["id"])
+        attempt["oracles"][0]["evidence_ids"] = [after["id"]]
+        attempt["desktop_gui"] = {
+            "driver": "uia", "executable": "synthetic.exe", "process_id": 123,
+            "window_id": "synthetic-window", "before_screenshot_ref": before["path"],
+            "after_screenshot_ref": after["path"],
+            "actions": [{"action": "activate", "target": "synthetic-control", "observed": "synthetic result"}],
+            "readback_refs": ["test-results/storage.txt"],
+        }
+    return trace
+
+
+def test_desktop_gui_bound_observation_and_optional_schema(book, tmp_path):
+    from jsonschema import Draft202012Validator
+    book["operations"][0]["surface"] = "desktop_gui"
+    trace = desktop_trace_for(book, tmp_path)
+    report = e2e.audit(book, trace, tmp_path)
+    assert report["claim"] == "evidence_complete_against_declared_scenarios"
+    assert "no attestation" in report["qualification"]
+    for kind, instance in [("book", book), ("trace", trace)]:
+        Draft202012Validator(e2e.schemas()[kind]).validate(instance)
+
+
+@pytest.mark.parametrize(("mutation", "message"), [
+    ("fake_png", "PNG"),
+    ("invalid_png_stream", "PNG"),
+    ("invalid_scanline", "PNG"),
+    ("fake_readback_jpeg", "readback"),
+    ("blank_readback", "readback"),
+    ("unbound_image", "bound to"),
+    ("unbound_readback", "readback"),
+    ("same_image", "distinct"),
+    ("not_action", "actions"),
+    ("screenshot_only", "readback"),
+    ("reversed_capture", "before.*after"),
+])
+def test_desktop_gui_evidence_cannot_be_replaced_by_unrelated_records(book, tmp_path, mutation, message):
+    book["operations"][0]["surface"] = "desktop_gui"
+    trace = desktop_trace_for(book, tmp_path)
+    attempt = trace["results"][0]["attempts"][0]
+    proof = attempt["desktop_gui"]
+    if mutation == "fake_png":
+        before = next(e for e in trace["evidence"] if e["path"] == proof["before_screenshot_ref"])
+        before.update(receipt(tmp_path, before["path"], "SYNTHETIC runner log, not PNG bytes"))
+    elif mutation in {"invalid_png_stream", "invalid_scanline"}:
+        import struct
+        import zlib
+
+        before = next(e for e in trace["evidence"] if e["path"] == proof["before_screenshot_ref"])
+        path = tmp_path / before["path"]
+        data = path.read_bytes()
+        # Preserve a syntactically complete PNG's header, chunk checksums and IEND,
+        # but destroy the actual compressed pixel stream or its scanline length.
+        idat = b"invalid compressed stream" if mutation == "invalid_png_stream" else zlib.compress(b"\x00")
+        chunk = struct.pack(">I", len(idat)) + b"IDAT" + idat + struct.pack(">I", zlib.crc32(b"IDAT" + idat))
+        data = data[:33] + chunk + data[-12:]
+        path.write_bytes(data)
+        before["sha256"] = hashlib.sha256(data).hexdigest()
+    elif mutation in {"fake_readback_jpeg", "blank_readback"}:
+        readback = next(e for e in trace["evidence"] if e["path"] == proof["readback_refs"][0])
+        data = b"\xff\xd8\xff\xe0disguised-image" if mutation == "fake_readback_jpeg" else b"  \r\n"
+        (tmp_path / readback["path"]).write_bytes(data)
+        readback["sha256"] = hashlib.sha256(data).hexdigest()
+    elif mutation == "unbound_image":
+        proof["before_screenshot_ref"] = trace["results"][1]["attempts"][0]["desktop_gui"]["before_screenshot_ref"]
+    elif mutation == "unbound_readback":
+        unrelated = receipt(tmp_path, "test-results/unrelated.txt", "Independent of this attempt")
+        trace["evidence"].append({"id": "unrelated", "kind": "filesystem",
+                                  "captured_at": "2026-09-29T01:00:30Z", **unrelated})
+        proof["readback_refs"] = [unrelated["path"]]
+    elif mutation == "same_image":
+        proof["after_screenshot_ref"] = proof["before_screenshot_ref"]
+    elif mutation == "not_action":
+        proof["actions"] = []
+    elif mutation == "screenshot_only":
+        proof["readback_refs"] = [proof["after_screenshot_ref"]]
+    elif mutation == "reversed_capture":
+        before = next(e for e in trace["evidence"] if e["path"] == proof["before_screenshot_ref"])
+        before["captured_at"] = "2026-09-29T01:00:50Z"
+    with pytest.raises(e2e.ScenarioError, match=message):
+        e2e.audit(book, trace, tmp_path)
+
+
+def test_desktop_gui_blocked_records_are_not_discarded_or_passed(book, tmp_path):
+    book["operations"][0]["surface"] = "desktop_gui"
+    trace = trace_for(book, tmp_path)
+    for result in trace["results"]:
+        result["attempts"] = [{"status": "blocked", "reason": "Synthetic desktop unavailable"}]
+    report = e2e.audit(book, trace, tmp_path)
+    assert report["claim"] == "incomplete"
+    assert report["statuses"]["blocked"] == 3

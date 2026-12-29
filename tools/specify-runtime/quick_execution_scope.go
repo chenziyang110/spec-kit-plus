@@ -50,7 +50,7 @@ func normalizeQuickResultScopes(writeScope []string) ([]string, error) {
 		}
 		normalized, err := normalizeQuickResultPath(scope)
 		if err != nil {
-			return nil, fmt.Errorf("invalid write_scope[%d]: %w", index, err)
+			return nil, fmt.Errorf("invalid scope[%d]: %w", index, err)
 		}
 		scopes = append(scopes, normalized)
 	}

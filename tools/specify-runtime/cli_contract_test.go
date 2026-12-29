@@ -350,7 +350,13 @@ func TestAPIShowValidateSpecMentionsPendingDesignGateRoute(t *testing.T) {
 }
 
 func TestEnvelopeBindsTopLevelAndNestedRuntimeArgvToCurrentExecutable(t *testing.T) {
-	withCwd(t, t.TempDir())
+	root := t.TempDir()
+	// Isolate this fallback test from a real project above the system temp
+	// directory (e.g. a user with .specify in their home directory).
+	if err := os.MkdirAll(filepath.Join(root, ".specify"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	withCwd(t, root)
 	env := NewEnvelope("blocked", "binding contract")
 	env.ShowArgv = []string{"specify-runtime", "workflow", "show"}
 	env.NextArgv = []string{"specify-runtime", "workflow", "next"}

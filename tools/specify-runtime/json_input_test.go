@@ -18,6 +18,31 @@ func TestResolveJSONInputBytesFromStdin(t *testing.T) {
 	}
 }
 
+func TestIssue173JSONInputStripsOnlyLeadingUTF8BOM(t *testing.T) {
+	const payload = "{\"value\":\"embedded \ufeff remains\"}"
+	for _, tc := range []struct {
+		name, input, want string
+	}{
+		{"byte zero", "\ufeff" + payload, payload},
+		{"second BOM remains", "\ufeff\ufeff" + payload, "\ufeff" + payload},
+		{"non-leading BOM remains", " \ufeff" + payload, " \ufeff" + payload},
+		{"no BOM", payload, payload},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw, err := resolveJSONInputBytesFrom("-", t.TempDir(), "test", "--payload-json", strings.NewReader(tc.input))
+			if err != nil || string(raw) != tc.want {
+				t.Fatalf("JSON bytes = %q, want %q; err=%v", raw, tc.want, err)
+			}
+		})
+	}
+	// The generic byte/text transport is not JSON, so leave its encoding
+	// marker untouched.
+	raw, err := resolveFileBackedInputBytesFrom("-", t.TempDir(), "test", "--text", strings.NewReader("\ufefftext"), 64)
+	if err != nil || string(raw) != "\ufefftext" {
+		t.Fatalf("text transport changed: %q %v", raw, err)
+	}
+}
+
 func TestResolveJSONInputBytesRejectsOversizedStdin(t *testing.T) {
 	_, err := resolveJSONInputBytesFrom("-", t.TempDir(), "test", "--input-json", bytes.NewReader(make([]byte, maxAgentJSONInputBytes+1)))
 	if err == nil || !strings.Contains(err.Error(), "exceeds") {

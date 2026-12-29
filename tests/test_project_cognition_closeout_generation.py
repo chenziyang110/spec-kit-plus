@@ -518,6 +518,8 @@ def test_shared_closeout_contract_owns_atomic_intent_replay_and_identity_repair(
         assert "cognition closeout replay" in content, surface
         assert "cognition identity-repair plan" in content, surface
         assert "cognition identity-repair apply" in content, surface
+        assert "cognition.closeout.path-recovery.v1" in content, surface
+        assert "closeout_queue" in content, surface
 
     for surface in (
         ROOT / "README.md",
@@ -728,3 +730,30 @@ def test_generated_mutation_surface_requires_receipt_bound_finalization(
     assert f"closeout-plan --workflow {canonical_workflow}" in content
     _assert_receipt_finalizer_gate(content)
     _assert_audit_only_inputs(content)
+
+
+def test_joined_implement_greenfield_closeout_contract_reaches_both_profiles(tmp_path) -> None:
+    from specify_cli.integrations import get_integration
+
+    classic = _classic_surface("implement", project_root=tmp_path)
+    source = ROOT / "templates/advanced-skills/spx-implement/SKILL.md"
+    advanced = get_integration("codex")._render_advanced_skill_content(
+        source_path=source,
+        raw=source.read_text(encoding="utf-8"),
+        project_root=tmp_path,
+        script_type="ps",
+        arg_placeholder="$ARGUMENTS",
+    )
+    advanced += read_cognition_contract(
+        ROOT / "templates/advanced-skills/_shared/project-cognition.md"
+    )
+    for content in (classic, advanced):
+        normalized = " ".join(content.split())
+        assert "implement:<feature-id>" in normalized
+        assert "work begin --task-ref" in normalized
+        assert "work claim --current-work-id" in normalized
+        assert "SPECIFY_WORK_FENCE" in normalized
+        assert "greenfield_baseline_has_project_code" in normalized
+        assert "allowed_close=true" in normalized
+        assert "do not drop it" in normalized
+        assert "unborn" in normalized

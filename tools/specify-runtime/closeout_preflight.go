@@ -16,6 +16,19 @@ type preparedCloseoutInput struct {
 	DeltaDigest  string
 }
 
+func closeoutIntentUpdateInput(intent closeoutIntent) update.UpdateInput {
+	return update.UpdateInput{
+		Workflow:             intent.Workflow,
+		Reason:               intent.Reason,
+		PayloadJSON:          intent.PayloadJSON,
+		DeltaSessionID:       intent.DeltaSessionID,
+		CommitRange:          intent.CommitRange,
+		CloseoutIntentID:     intent.ID,
+		ExpectedDeltaDigest:  intent.DeltaDigest,
+		VerificationOverride: intent.VerificationOverride,
+	}
+}
+
 func prepareCloseoutInput(paths rt.Paths, workflow, payloadJSON, deltaSession string, override []update.VerificationEvidence, commitRange ...string) (preparedCloseoutInput, error) {
 	prepared := preparedCloseoutInput{Missing: []string{}, ChangedPaths: []string{}}
 	if strings.TrimSpace(payloadJSON) != "" {

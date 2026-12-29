@@ -245,7 +245,7 @@ schemas and Python helpers remain ordinary test-asset accounting contracts.
 
 Negotiate the actual installed capabilities before dispatch:
 
-`{{specify-subcmd:specify-runtime api ensure --capabilities e2e.init,e2e.status,e2e.compact,e2e.task-show,e2e.scope-add,e2e.task-start,e2e.task-submit,e2e.review-start,e2e.review-submit,e2e.task-accept,e2e.reopen,e2e.close,cognition.worker-delta.v1 --format json}}`
+`{{specify-subcmd:specify-runtime api ensure --capabilities e2e.init,e2e.status,e2e.compact,e2e.task-show,e2e.scope-add,e2e.task-start,e2e.task-submit,e2e.review-start,e2e.review-submit,e2e.task-accept,e2e.reopen,e2e.close,e2e.desktop-gui-evidence.v1,cognition.worker-delta.v1 --format json}}`
 
 `{{specify-subcmd:specify-runtime api pack --capabilities e2e.init,e2e.scope-add,e2e.task-submit,e2e.review-submit --include-schema --format json}}`
 
@@ -256,6 +256,8 @@ Negotiate the actual installed capabilities before dispatch:
   and exclusive resources. Future outputs need not exist. Include mandatory
   selected visual/native/combination audit and integrated-journey rows. Stage
   6/7 must reconcile the original request, including discovery uncertainty.
+  Freeze each GUI scope as `surface: desktop_gui`; never drop the requirement
+  to unblock a failed execution.
   Use mode `planning` only for an explicit planning-only request. Never reset
   a run or import old ledger checkmarks to evade outstanding obligations.
 - Resume with `e2e status --run-id <run> --view compact --format json`.
@@ -375,6 +377,13 @@ integration name. Record supported targets that are unavailable as blocked.
 A web smoke run cannot stand in for native execution. A visible screen without
 interaction is not execution; an action without inspection is not visual review.
 
+Freeze `surface: desktop_gui` on each scope that requires operation of a real
+desktop window, and carry the same marker into each matching scenario
+operation. Do this even if the target is named after a framework or product;
+canonical desktop target names also activate the gate. Use `surface: other`
+for genuinely non-desktop-GUI scopes only; split separate CLI/API test
+operations rather than treating their evidence as desktop GUI execution.
+
 **Outputs:** Versioned scope/operation inventory, requirement/source mappings,
 platform/capability matrix, discovery gaps/exclusions and the complete todo
 ledger with dependencies and acceptance rows.
@@ -404,7 +413,9 @@ python .specify/scripts/shared/e2e_scenarios.py derive tests/e2e/scenarios.json 
 python .specify/scripts/shared/e2e_scenarios.py check tests/e2e/scenarios.json --root . --require-v2
 ```
 
-Use `schema_version: 2`. Decide every catalog dimension per operation with
+Use `schema_version: 2`. Set `surface: desktop_gui` in every corresponding
+desktop GUI operation in the book before freezing it. Decide every catalog
+dimension per operation with
 source-backed not-applicable reasons; add product-specific dimensions. Each
 applicable dimension needs source/requirement-bound `conditions` unless explicit
 event x checkpoint accounting already owns it. Enumerate
@@ -493,6 +504,39 @@ external writes retain authorization gates. Missing tools, required oracles or
 readiness dependencies block affected scope; they do not authorize mocks,
 smaller denominators or a different platform masquerading as the target.
 
+### Desktop GUI readiness and native interaction route
+
+For a `desktop_gui` scope, launch the authorized isolated build (or attach only
+to its verified process), identify the live native window and capture its
+actual unobscured PNG. Probe control/input and the independent readback channel.
+A browser-renderer preview, unit tests, build or installation-directory checks,
+and signing verification are supporting checks only, never GUI execution.
+Every Stage 3 passed desktop worker check carries `desktop_gui` with the actual
+`driver`, `executable`, positive integer `process_id`, `window_id`, and
+`before_screenshot_ref` (project-relative PNG included in that check's
+`evidence_refs`). Driver values are `uia`, `accessibility`, `desktop_visual`,
+`native_driver`, or `human`. Do not mark readiness passed without the actual
+window capture and a usable interaction route.
+
+Use an available native desktop control + image inspection tool first. On
+Windows, a recommended fallback is an already installed pywinauto UI
+Automation adapter (`Application(backend="uia")`): start the exact isolated
+executable, or connect by verified `process=pid`; select the observed owned
+window by handle and controls by inspected AutomationId/control type. Probe a
+bounded reversible control action with `set_edit_text`/`invoke` where supported,
+inspect actual state, and save the visible target window with
+`capture_as_image().save(path, "PNG")`. Use a fresh window/control lookup after
+layout changes. If using a native GUI runner, retain real native operation
+evidence; a passing test-framework report alone is not enough. Use only the
+owned test desktop/session and disposable fixtures; never click a production
+window or capture unrelated private desktop content. No automatic dependency
+installation, elevation or broad focus/input changes. If no authorized
+interactive window, input/capture/inspection tool or fixture readback is
+available, record the missing route and mark the affected readiness or
+execution **blocked**; continue independent scopes without reducing coverage.
+
+### Optional combination and runner preparation
+
 When combinations are needed, discover dimensions/ordered journeys first:
 
 ```text
@@ -539,6 +583,33 @@ coordinates. Prove external events at planned checkpoints.
 A screenshot is not proof of durable files/server state: side effects need independent
 filesystem/API/CLI/database/log readback. Missing oracles remain blocked even
 when the screen appears correct. Verify cleanup and preserve its observations.
+
+For each `desktop_gui` scenario, perform the actual window actions, preserve
+before/after PNG files at distinct project-relative paths, record each action
+with its target and actual observation, and retain independent non-image state
+readback (e.g. filesystem/API/database or observed native UI state; side effects
+need the corresponding durable-effect oracle). Do not substitute unit tests,
+static/installation checks, signature checks, or browser-only actions for the
+native window. Every passed Stage 4 desktop worker check adds
+`after_screenshot_ref`, nonempty `actions: [{action, target, observed}]` and
+nonempty `readback_refs` to its Stage 3-shaped `desktop_gui` object. Include all
+referenced PNGs and readback files in that check's `evidence_refs`; separate
+paths are required, not artificially different image contents. Preserve the
+same `desktop_gui` object in each passed scenario trace attempt and register
+the before/after files as hashed `visual` evidence linked to that attempt's
+step observations. Link each typed readback file/hash to its actual oracle
+observations for that attempt; an unrelated global log is not evidence.
+One recorded operation may support multiple related acceptance rows when its
+evidence covers each row; do not repeat operations just to duplicate proof.
+Each distinct GUI scenario/attempt still needs its own actual evidence.
+Missing, unavailable or unproven actions/captures/readbacks remain blocked or
+nonpassing. If proof is unavailable, omit `desktop_gui` from the nonpassing
+row/attempt rather than submitting placeholder values; retain actual obtained
+evidence and the exact blocker. The runtime and scenario audit check evidence
+shape, bindings and
+bytes; they do not authenticate the actions, window, or observations. The
+independent validator inspects target identity, actual observations and files,
+and replays decisive checks as needed before a passing result is accepted.
 
 Separate expected from actual observations. Record every attempt, actual
 executor/target/build, times, original captures/logs and step/oracle evidence in

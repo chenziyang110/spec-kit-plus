@@ -18,8 +18,11 @@ func newQuickOptimizationFixture(t *testing.T) (string, string, string) {
 	return root, workspace, id
 }
 
-func newUnboundQuickOptimizationFixture(t *testing.T) (string, string, string) {
+func newUnboundQuickOptimizationFixture(t *testing.T, writeScope ...string) (string, string, string) {
 	t.Helper()
+	if len(writeScope) == 0 {
+		writeScope = []string{"src/a.go"}
+	}
 	root := initCoordinationCLIRepository(t)
 	id := "260914-001"
 	workspace := filepath.Join(root, ".planning", "quick", id+"-optimize")
@@ -54,7 +57,7 @@ project_cognition_refresh:
 			"scope": map[string]any{"include": []any{"a"}, "exclude": []any{"b"}},
 			"items": []any{map[string]any{
 				"id": "Q1", "deliverable": "contract", "depends_on": []any{},
-				"acceptance": "types match", "write_scope": []any{"src/a.go"},
+				"acceptance": "types match", "write_scope": writeScope,
 			}},
 			"reconfirmation_trigger": "scope change",
 		},

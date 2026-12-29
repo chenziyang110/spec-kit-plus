@@ -194,6 +194,61 @@ func TestScopeAvailabilityOldCapsuleAndScopePathsRefuse(t *testing.T) {
 	}
 }
 
+func TestIssue174ScopeAvailabilityBoundedSubtree(t *testing.T) {
+	paths := scopeFixture(t, false)
+	// Native worker packets retain the task's terminal subtree declaration.
+	// Work ownership and source proof use its concrete directory root.
+	scopePacket(t, paths, []string{"src/**", "src/*"}, []string{"src/**"})
+	before, err := CheckScopeAvailability(paths, "packet.json", nil)
+	if err != nil || !before.ScopeReady || !reflect.DeepEqual(before.Scope.ReadScope, []string{"src"}) || !reflect.DeepEqual(before.Scope.WriteScope, []string{"src"}) {
+		t.Fatalf("valid bounded subtree packet rejected: ready=%v scope=%#v reasons=%v err=%v", before.ScopeReady, before.Scope, before.Reasons, err)
+	}
+	if before.SourceChangesAuthorized || before.ClaimReady || !before.HumanAcceptRequired {
+		t.Fatalf("scope read granted ownership: %#v", before)
+	}
+	if _, err := CheckScopeAvailability(paths, "packet.json", &before.Binding); err != nil {
+		t.Fatal(err)
+	}
+	// A newly present unindexed file inside the subtree must contribute to the
+	// source digest (even if the requested packet bytes have not changed).
+	nested := filepath.Join(paths.Root, "src", "nested", "implementation.go")
+	if err := os.MkdirAll(filepath.Dir(nested), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(nested, []byte("package added\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	after, err := CheckScopeAvailability(paths, "packet.json", &before.Binding)
+	if err != nil || after.ScopeReady || after.Binding.SourceDigest == before.Binding.SourceDigest || !scopeIntersect(after.Reasons, []string{"stale_scope_availability"}) || !scopeIntersect(after.Reasons, []string{"source_coverage_unknown:src/nested/implementation.go"}) {
+		t.Fatalf("nested subtree change omitted from proof: ready=%v reasons=%v err=%v", after.ScopeReady, after.Reasons, err)
+	}
+	if err := os.WriteFile(nested, []byte("package other\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	changed, err := CheckScopeAvailability(paths, "packet.json", &after.Binding)
+	if err != nil || changed.Binding.SourceDigest == after.Binding.SourceDigest || !scopeIntersect(changed.Reasons, []string{"stale_scope_availability"}) {
+		t.Fatalf("existing nested bytes ignored: reasons=%v err=%v", changed.Reasons, err)
+	}
+}
+
+func TestIssue174ScopeAvailabilityInvalidSubtreesRefused(t *testing.T) {
+	for _, candidate := range []string{"src/**/nested", "src/*_test.go", "src/**/**", "src/?", "src/[a]", "../**", "/**", ".git/**", ".specify/project-cognition/**", "src/../**", "src /**", " src/**", "src/** "} {
+		for _, key := range []string{"read_scope", "write_scope"} {
+			data := map[string]any{"version": 2, "feature_id": "scope-feature", "task_id": "T01", "read_scope": []string{"src/a.go"}, "write_scope": []string{"src/a.go"}}
+			data[key] = []string{candidate}
+			packet, _ := json.Marshal(data)
+			if _, err := parseTaskScope(packet); err == nil {
+				t.Fatalf("accepted invalid bounded %s %q", key, candidate)
+			}
+		}
+	}
+	// Only declared task scope may use a subtree suffix; a packet/evidence
+	// path, for example, must still name an exact file.
+	if _, err := scopePath("src/**"); err == nil {
+		t.Fatal("exact source path accepted a subtree declaration")
+	}
+}
+
 func TestScopeAvailabilityUnavailableBaselineAndCoverageRecover(t *testing.T) {
 	paths := scopeFixture(t, false)
 	status, _ := rt.ReadStatus(paths)

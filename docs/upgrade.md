@@ -121,15 +121,35 @@ when a workflow needs a particular capability.
 Do not edit managed hook command strings by hand unless the diagnostic
 explicitly says the file is user-owned.
 
+### Resuming desktop GUI E2E after an upgrade
+
+Refresh the project's managed Skills and fixed runtime with the normal `specify init . --ai <agent>` upgrade route. Confirm the runtime advertises `e2e.desktop-gui-evidence.v1`. A previously accepted desktop GUI readiness or execution result without the new actual-window evidence is not a passing proof: follow `e2e status` and its evidence-backed reopen action for the affected Stage 3/4 task. Preserve old attempts and unaffected scopes; collect current native interaction evidence rather than rewriting old records. See [desktop GUI execution](sp-e2e.md#native-desktop-gui-evidence-gate).
+
 ### Recovering an interrupted cognition closeout
 
 Upgrading the CLI alone does not replace a project's pinned binary. After
 `specify integration repair`, check the project-local runtime's `version` and
 `api handshake --format json`: it must advertise `cognition.closeout.inspect`
-and `cognition.closeout.repair`. Install compatibility checks reject older
+and `cognition.closeout.repair`, plus
+`cognition.closeout.path-recovery.v1` for typed path and queue recovery. Explicit closeout on a valid unborn Git branch does not require a commit. After accepted Implement tasks, a joined native Work and current convergence proof can close first-code work while reporting the full greenfield baseline rebuild as separate graph debt; legacy receipts remain audit-only.
+Install compatibility checks reject older
 binaries without either capability, including otherwise clean cached or release
 binaries. A shared `.dev0` package version is not proof of the installed runtime
 revision or capabilities.
+
+For a tracked file missing active `path_index` coverage on an existing usable
+baseline, a verified `adoptable` add/modify can be replayed with the original
+intent digest. The updated runtime records provisional path and alias coverage
+if missing, or refreshes the existing coverage. It validates other structural
+path constraints before a new pending intent is written.
+
+Run `cognition status --format json` or `cognition doctor --format json` with
+the project-local binary. Read `data.closeout_queue` for `pending_count`,
+the head's identity, any known blocker, and its exact `inspect_argv`. Graph
+readiness alone does not mean the closeout queue is empty. Inspect and run the
+returned digest-bound replay of the head, then resume the original closeout or
+recheck the next pending head. No full scan/build or manual intent editing is
+needed for this ordinary coverage gap.
 
 If a queued intent repeatedly blocks closeout with
 `repair_update_or_replay_intent`, stop retrying unchanged inputs. Follow returned

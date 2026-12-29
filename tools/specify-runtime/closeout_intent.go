@@ -57,6 +57,13 @@ func ensureCloseoutIntentWithBindings(paths rt.Paths, workflow string, scope str
 }
 
 func ensureCloseoutIntentWithRegistration(paths rt.Paths, workflow string, scope string, reason string, payloadJSON string, deltaSession string, commitRange string, changedPaths []string, binding *DoCognitionBinding, strong *closeoutBinding, registrationJSON string, expectedDeltaDigest ...string) (closeoutIntent, string, bool, error) {
+	return ensureCloseoutIntentWithAdmission(paths, workflow, scope, reason, payloadJSON, deltaSession, commitRange, changedPaths, binding, strong, registrationJSON, nil, expectedDeltaDigest...)
+}
+
+// Admission is called only for a new pending owner, immediately before its
+// publication. An existing or completed intent must keep its exact identity
+// and use the ordinary replay/repair path instead.
+func ensureCloseoutIntentWithAdmission(paths rt.Paths, workflow string, scope string, reason string, payloadJSON string, deltaSession string, commitRange string, changedPaths []string, binding *DoCognitionBinding, strong *closeoutBinding, registrationJSON string, admission func(closeoutIntent) error, expectedDeltaDigest ...string) (closeoutIntent, string, bool, error) {
 	deltaDigest, err := closeoutDeltaDigest(paths, deltaSession)
 	if err != nil {
 		return closeoutIntent{}, "", false, err
@@ -112,6 +119,11 @@ func ensureCloseoutIntentWithRegistration(paths rt.Paths, workflow string, scope
 			}
 			intent.State, intent.UpdateID = "scope_receipt_recorded", receipt.UpdateID
 			return intent, closeoutIntentRef(paths, path), true, nil
+		}
+	}
+	if admission != nil {
+		if err := admission(intent); err != nil {
+			return closeoutIntent{}, "", false, err
 		}
 	}
 	if err := writeCloseoutIntent(path, intent); err != nil {

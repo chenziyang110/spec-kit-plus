@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -88,24 +89,112 @@ func validTypedRepositoryPath(value string) bool {
 	return true
 }
 
-func applyAddPathTx(ctx context.Context, tx *sql.Tx, generationID string, input TypedUpdate, change changemodel.PathChange, now string) ([]string, error) {
+// ValidateTypedPathChanges checks the same per-path constraints as the graph
+// writer, without inserting evidence, changing coverage or recording an
+// update. The caller holds the runtime update lock for admission.
+func (s *Store) ValidateTypedPathChanges(ctx context.Context, values []changemodel.PathChange) error {
+	changes, err := normalizeTypedPathChanges(values)
+	if err != nil {
+		return err
+	}
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	generationID, err := activeGenerationIDTx(ctx, tx)
+	if err != nil {
+		return err
+	}
+	if generationID == "" && len(changes) > 0 {
+		return fmt.Errorf("project-cognition.db has no active generation")
+	}
+	for _, change := range changes {
+		if !change.MutatesGraph() {
+			continue
+		}
+		switch change.Operation {
+		case changemodel.OperationAdd:
+			if _, err := validateAddPathTx(ctx, tx, generationID, TypedUpdate{}, change); err != nil {
+				return err
+			}
+		case changemodel.OperationModify, changemodel.OperationDelete, changemodel.OperationRename:
+			if _, err := validateExistingPathChangeTx(ctx, tx, generationID, change); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func validateAddPathTx(ctx context.Context, tx *sql.Tx, generationID string, input TypedUpdate, change changemodel.PathChange) (bool, error) {
 	rows, err := typedPathIndexRowsTx(ctx, tx, generationID, change.Path)
+	if err != nil {
+		return false, err
+	}
+	if len(rows) > 0 {
+		return false, fmt.Errorf("add path %s already has active path coverage", change.Path)
+	}
+	if change.NodeID == "" {
+		return true, nil
+	}
+	if err := requireActiveNodeTx(ctx, tx, generationID, change.NodeID); err != nil {
+		if !typedUpdateAllowsPendingScopedNode(input, change.NodeID) {
+			return false, err
+		}
+		return true, nil
+	}
+	return false, nil
+}
+
+func validateExistingPathChangeTx(ctx context.Context, tx *sql.Tx, generationID string, change changemodel.PathChange) ([]typedPathIndexRow, error) {
+	path := change.Path
+	if change.Operation == changemodel.OperationRename {
+		path = change.OldPath
+	}
+	rows, err := typedPathIndexRowsTx(ctx, tx, generationID, path)
 	if err != nil {
 		return nil, err
 	}
-	if len(rows) > 0 {
-		return nil, fmt.Errorf("add path %s already has active path coverage", change.Path)
+	if len(rows) == 0 {
+		if change.Operation == changemodel.OperationRename {
+			return nil, fmt.Errorf("rename old_path %s has no active path coverage", path)
+		}
+		return nil, fmt.Errorf("%s path %s has no active path coverage", change.Operation, path)
 	}
-	nodeID := strings.TrimSpace(change.NodeID)
-	createdNode := false
-	if nodeID == "" {
-		nodeID = "N-update-" + stableIDPart(generationID+"-"+change.Path)
-		createdNode = true
-	} else if err := requireActiveNodeTx(ctx, tx, generationID, nodeID); err != nil {
-		if !typedUpdateAllowsPendingScopedNode(input, nodeID) {
+	if err := requireExpectedPathNode(change, rows); err != nil {
+		return nil, err
+	}
+	if change.Operation == changemodel.OperationRename {
+		targetRows, err := typedPathIndexRowsTx(ctx, tx, generationID, change.Path)
+		if err != nil {
 			return nil, err
 		}
-		createdNode = true
+		if len(targetRows) > 0 {
+			return nil, fmt.Errorf("rename target path %s already has active path coverage", change.Path)
+		}
+	}
+	return rows, nil
+}
+
+func applyAddPathTx(ctx context.Context, tx *sql.Tx, generationID string, input TypedUpdate, change changemodel.PathChange, now string) ([]string, error) {
+	createdNode, err := validateAddPathTx(ctx, tx, generationID, input, change)
+	if err != nil {
+		return nil, err
+	}
+	nodeID := strings.TrimSpace(change.NodeID)
+	if nodeID == "" {
+		nodeID = "N-update-" + stableIDPart(generationID+"-"+change.Path)
+		// Deletion/rename retires the path association, not node history.
+		// A later adoption must not overwrite or collide with that older
+		// provisional node (or a different path's sanitized spelling).
+		var previous string
+		err := tx.QueryRowContext(ctx, `SELECT id FROM nodes WHERE id = ?`, nodeID).Scan(&previous)
+		if err == nil {
+			nodeID = fmt.Sprintf("N-update-%x", sha256.Sum256([]byte(generationID+"\x00"+change.Path+"\x00"+input.Record.ID)))
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			return nil, err
+		}
 	}
 	reason := typedUpdateReason(input)
 	evidenceID, err := upsertTypedUpdateEvidenceTx(ctx, tx, generationID, input.Record.ID, change, reason, now)
@@ -151,14 +240,8 @@ func applyAddPathTx(ctx context.Context, tx *sql.Tx, generationID string, input 
 }
 
 func applyModifyPathTx(ctx context.Context, tx *sql.Tx, generationID string, input TypedUpdate, change changemodel.PathChange, now string) ([]string, error) {
-	rows, err := typedPathIndexRowsTx(ctx, tx, generationID, change.Path)
+	rows, err := validateExistingPathChangeTx(ctx, tx, generationID, change)
 	if err != nil {
-		return nil, err
-	}
-	if len(rows) == 0 {
-		return nil, fmt.Errorf("modify path %s has no active path coverage", change.Path)
-	}
-	if err := requireExpectedPathNode(change, rows); err != nil {
 		return nil, err
 	}
 	evidenceID, err := upsertTypedUpdateEvidenceTx(ctx, tx, generationID, input.Record.ID, change, typedUpdateReason(input), now)
@@ -181,22 +264,9 @@ func applyModifyPathTx(ctx context.Context, tx *sql.Tx, generationID string, inp
 }
 
 func applyRenamePathTx(ctx context.Context, tx *sql.Tx, generationID string, input TypedUpdate, change changemodel.PathChange, now string) ([]string, error) {
-	rows, err := typedPathIndexRowsTx(ctx, tx, generationID, change.OldPath)
+	rows, err := validateExistingPathChangeTx(ctx, tx, generationID, change)
 	if err != nil {
 		return nil, err
-	}
-	if len(rows) == 0 {
-		return nil, fmt.Errorf("rename old_path %s has no active path coverage", change.OldPath)
-	}
-	if err := requireExpectedPathNode(change, rows); err != nil {
-		return nil, err
-	}
-	targetRows, err := typedPathIndexRowsTx(ctx, tx, generationID, change.Path)
-	if err != nil {
-		return nil, err
-	}
-	if len(targetRows) > 0 {
-		return nil, fmt.Errorf("rename target path %s already has active path coverage", change.Path)
 	}
 	evidenceID, err := upsertTypedUpdateEvidenceTx(ctx, tx, generationID, input.Record.ID, change, typedUpdateReason(input), now)
 	if err != nil {
@@ -221,14 +291,8 @@ func applyRenamePathTx(ctx context.Context, tx *sql.Tx, generationID string, inp
 }
 
 func applyDeletePathTx(ctx context.Context, tx *sql.Tx, generationID string, change changemodel.PathChange) ([]string, error) {
-	rows, err := typedPathIndexRowsTx(ctx, tx, generationID, change.Path)
+	rows, err := validateExistingPathChangeTx(ctx, tx, generationID, change)
 	if err != nil {
-		return nil, err
-	}
-	if len(rows) == 0 {
-		return nil, fmt.Errorf("delete path %s has no active path coverage", change.Path)
-	}
-	if err := requireExpectedPathNode(change, rows); err != nil {
 		return nil, err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM path_index WHERE generation_id = ? AND path = ?`, generationID, change.Path); err != nil {

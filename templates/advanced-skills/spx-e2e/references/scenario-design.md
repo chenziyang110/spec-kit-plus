@@ -51,6 +51,12 @@ confirmed TOCTOU vulnerability.
 
 ## Scenario book and helper
 
+Freeze `surface: desktop_gui` in each book operation requiring real desktop
+window interaction. Retain its `desktop_gui` native process/window, action,
+before/after PNG and independent readback evidence in each passing trace attempt;
+link the original evidence to that attempt's steps and oracles. Missing native
+interaction/capture is a blocked route, not a runner-only pass.
+
 Use `e2e_scenarios.py schema --schema-version 2` for the exact book and trace JSON Schemas and
 `catalog` for the question set. `check` also enforces cross-links and fresh
 project-contained source hashes. Every operation has every standard dimension;

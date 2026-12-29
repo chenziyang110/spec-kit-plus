@@ -1646,12 +1646,32 @@ func closeoutPlanCommand(args []string, stdout io.Writer, stderr io.Writer, path
 	deltaSession := fs.String("delta-session", "", "Delta session id")
 	scopeDir := fs.String("scope-dir", "", "Mutation receipt scope directory")
 	featureDir := fs.String("feature-dir", "", "Mutation feature scope directory")
+	projectRoot := fs.String("project-root", "", "Project root (defaults to current project)")
 	scopeMode := fs.String("scope-mode", "explicit", "Closeout scope mode: explicit or repository_diff")
 	includeWorkingTree := fs.Bool("include-working-tree", true, "Include working tree changes")
 	includeUntracked := fs.Bool("include-untracked", true, "Include untracked paths")
 	_ = fs.String("format", "json", "Output format")
 	if err := fs.Parse(args); err != nil {
 		return 2
+	}
+	explicitRoot := flagWasSet(fs, "project-root")
+	if explicitRoot {
+		root := strings.TrimSpace(*projectRoot)
+		if root == "" {
+			return writeCompactErrorJSON(stdout, errors.New("--project-root must not be empty"))
+		}
+		info, err := os.Stat(root)
+		if err != nil || !info.IsDir() {
+			return writeCompactErrorJSON(stdout, fmt.Errorf("--project-root must name an existing directory: %s", root))
+		}
+		paths, err = rt.ResolvePaths(root)
+		if err != nil {
+			return writeCompactErrorJSON(stdout, fmt.Errorf("resolve --project-root: %w", err))
+		}
+		resolvedInfo, err := os.Stat(paths.Root)
+		if err != nil || !os.SameFile(info, resolvedInfo) {
+			return writeCompactErrorJSON(stdout, fmt.Errorf("--project-root must name the project root, not an ancestor-discovered project: %s", root))
+		}
 	}
 	closeoutScopeDir := strings.TrimSpace(*scopeDir)
 	if closeoutScopeDir == "" {
@@ -1670,6 +1690,15 @@ func closeoutPlanCommand(args []string, stdout io.Writer, stderr io.Writer, path
 		ScopeDir:           closeoutScopeDir,
 		ScopeMode:          *scopeMode,
 	})
+	if explicitRoot && err == nil && payload.Status == "ok" {
+		if len(payload.ApplyArgv) > 0 {
+			payload.ApplyArgv = append(payload.ApplyArgv, "--project-root", paths.Root)
+		}
+		if len(payload.RegistrationApplyArgv) > 0 {
+			payload.RegistrationApplyArgv = append(payload.RegistrationApplyArgv, "--project-root", paths.Root)
+		}
+		payload.CommandSafetyNote += ". Execute low-level update_argv and, if present, delta_append_draft.argv_prefix with the project root as the working directory."
+	}
 	return writeCommandResult(stdout, stderr, paths, payload, err)
 }
 

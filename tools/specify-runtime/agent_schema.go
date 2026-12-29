@@ -170,12 +170,17 @@ func runAPIShow(args []string, stdout io.Writer) int {
 		capability["command"] = []string{"specify-runtime", "cognition", "closeout", "binding"}
 		capability["usage"] = "specify-runtime cognition closeout binding <begin|seal|check> --workflow <sp-*> --scope-dir <exact> --input-json <object|-> --format json"
 		capability["input_contract"] = "Begin against current native Work and canonical accepted outputs before fresh verification. Seal truthful observations against unchanged source/dependency/attempt versions; apply with its exact binding_id. Missing version support requires runtime installation/repair before mutation; legacy receipts remain audit input. Do retains its native source-bound operation proof and lock order."
-		capability["output_contract"] = "Runtime generates all mechanical fields and terminal owners recheck them. Digests enforce consistency, not process authentication or independent semantic truth; observations do not claim runtime tool execution."
+		capability["output_contract"] = "Runtime generates all mechanical fields and terminal owners recheck them; terminal Implement uses joined Work task_ref implement:<feature-id>, not a single packet item. Digests enforce consistency, not process authentication or independent semantic truth; observations do not claim runtime tool execution."
 	case "cognition.closeout.recovery.v1":
 		capability["command"] = []string{"specify-runtime", "cognition", "closeout"}
 		capability["usage"] = "specify-runtime cognition closeout <apply|inspect|repair|replay> --help"
 		capability["input_contract"] = "shared apply owns the current-update-bound receipt; standalone receipt writes and terminal workflow gates reject an unresolved intent for the same workflow owner and scope under the update lock. Consume exact inspect, digest-bound repair, or replay argv returned by the runtime; never replace a pending intent with a dirty fallback or an old ready receipt."
 		capability["output_contract"] = "a capability check proves supported recovery mechanics, not semantic acceptance or project-wide freshness. Preserve non-repairable partial compatibility when no matching intent exists."
+	case "cognition.closeout.path-recovery.v1":
+		capability["command"] = []string{"specify-runtime", "cognition", "closeout"}
+		capability["usage"] = "specify-runtime cognition closeout <apply|inspect|replay> --help"
+		capability["input_contract"] = "Keep the planner-owned path operations and explicit workflow scope. A verified adoptable add/modify without conflicting node identity reconciles active coverage; missing coverage becomes provisional adoption, existing coverage refreshes. Delete/rename and explicit node constraints require valid endpoints. New invalid typed changes are refused before an intent is published. Recover the exact existing intent through inspect and digest-bound replay; do not edit or delete pending intents."
+		capability["output_contract"] = "The original intent digest is preserved; update audit records requested and effective operations when coverage changes their meaning. Explicit planning accepts a valid unborn Git branch with exact changed paths and project-root. Verified joined Implement first-code closeout on a consistent greenfield baseline records first-baseline rebuild debt and a bound mark-dirty receipt without a poison intent or graph freshness claim. Project-wide cognition status, doctor and check expose closeout_queue separately from graph readiness, with a pending count, queue head and a concrete inspection route."
 	case "cognition.expansion.snapshot.v2":
 		capability["command"] = []string{"specify-runtime", "cognition", "expand"}
 		capability["side_effect"] = "read-only"
@@ -608,7 +613,7 @@ func runAPIShow(args []string, stdout io.Writer) int {
 		capability["input_contract"] = "after a read-only create-new-feature dry run, atomically exposes one feature bootstrap to other agents before writes: feature-dir must be the exact project-local .specify/features/<feature-id> path, the confirmed create intent is conflict-checked, and the response returns both the registered Work identity/fence and feature_branch_policy; do not query branch-policy or call work begin separately"
 	case "work.begin":
 		capability["side_effect"] = "registers-work-and-write-intents"
-		capability["usage"] = "specify-runtime work begin --summary <text> --agent-id <id> --adapter-id <id> [--work-id <id>] [--workspace-root <path>] [--intents-json <array>] [--lease-seconds <seconds>] [--project-root <path>] --format json"
+		capability["usage"] = "specify-runtime work begin --summary <text> --agent-id <id> --adapter-id <id> [--task-ref <exact-task-ref>] [--work-id <id>] [--workspace-root <path>] [--intents-json <array>] [--lease-seconds <seconds>] [--project-root <path>] --format json"
 		capability["input_contract"] = "register before modifying files; workspace-root must belong to the same Git common directory; confirmed path intents are conflict-checked atomically, while candidate intents advertise likely scope without blocking"
 	case "work.show":
 		capability["side_effect"] = "read-only"

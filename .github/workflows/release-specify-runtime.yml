@@ -96,6 +96,8 @@ jobs:
           grep -q '"artifact.show-many"' <<<"$handshake_json"
           grep -q '"artifact.patch-batch"' <<<"$handshake_json"
           grep -q '"workflow.ensure"' <<<"$handshake_json"
+          grep -q '"cognition.closeout.path-recovery.v1"' <<<"$handshake_json"
+          grep -q '"e2e.desktop-gui-evidence.v1"' <<<"$handshake_json"
           bin/specify-runtime-linux-amd64 artifact catalog --format json | grep -q '"quick-status"'
           bin/specify-runtime-linux-amd64 artifact catalog --format json | grep -q '"plan-contract"'
           workflow_help="$(bin/specify-runtime-linux-amd64 workflow --help 2>&1)"

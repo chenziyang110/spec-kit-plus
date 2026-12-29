@@ -929,9 +929,16 @@ func runCognition(args []string, stdout, stderr io.Writer, cliVersion string) in
 	var rawStderr bytes.Buffer
 	code := cognitioncli.Run(args, &rawStdout, &rawStderr, cliVersion)
 	trimmed := bytes.TrimSpace(rawStdout.Bytes())
+	var closeoutQueue map[string]any
+	if len(trimmed) > 0 && (code == 0 || code == 10) && isCloseoutQueueStatusCommand(args) {
+		if paths, err := runtimepaths.ResolvePaths("."); err == nil {
+			closeoutQueue = inspectCloseoutQueueStatus(paths)
+		}
+	}
 	if len(trimmed) == 0 || !json.Valid(trimmed) {
 		if rawStdout.Len() > 0 {
 			_, _ = stdout.Write(rawStdout.Bytes())
+			writeCloseoutQueueStatusText(stdout, closeoutQueue)
 		}
 		if rawStderr.Len() > 0 {
 			_, _ = stderr.Write(rawStderr.Bytes())
@@ -953,6 +960,9 @@ func runCognition(args []string, stdout, stderr io.Writer, cliVersion string) in
 	}
 	env := NewEnvelope(status, summary)
 	env.Data = payload
+	if closeoutQueue != nil {
+		env.Data["closeout_queue"] = closeoutQueue
+	}
 	if len(args) > 0 && (args[0] == "query" || args[0] == "compass" || args[0] == "lexicon") {
 		env.Extra = payload
 	}
@@ -1550,29 +1560,37 @@ func writeEnvelope(stdout io.Writer, env Envelope) int {
 }
 
 func bindEnvelopeRuntimeArgv(env *Envelope) {
-	executable, err := os.Executable()
-	if err != nil || strings.TrimSpace(executable) == "" {
+	processExecutable, err := os.Executable()
+	if err != nil || strings.TrimSpace(processExecutable) == "" {
 		return
 	}
-	if absolute, absErr := filepath.Abs(executable); absErr == nil {
-		executable = absolute
+	if absolute, absErr := filepath.Abs(processExecutable); absErr == nil {
+		processExecutable = absolute
 	}
+	executable := processExecutable
+	currentRoot := ""
 	if cwd, cwdErr := os.Getwd(); cwdErr == nil {
-		executable = projectLocalRuntimeInvocation(cwd, executable)
+		if root, rootErr := runtimepaths.FindProjectRoot(cwd); rootErr == nil {
+			currentRoot = root
+			executable = relativeRuntimeInvocation(cwd, fixedProjectRuntime(root), processExecutable)
+		}
+	}
+	selectExecutable := func(argv []string) string {
+		return runtimeArgvExecutable(argv, currentRoot, executable, processExecutable)
 	}
 	bind := func(argv []string) []string {
 		if len(argv) > 0 && argv[0] == "specify-runtime" {
 			result := append([]string{}, argv...)
-			result[0] = executable
+			result[0] = selectExecutable(argv)
 			return result
 		}
 		return argv
 	}
 	env.NextArgv = bind(env.NextArgv)
 	env.ShowArgv = bind(env.ShowArgv)
-	env.Data = bindRuntimeArgvValue(env.Data, executable).(map[string]any)
-	env.Items = bindRuntimeArgvValue(env.Items, executable).([]any)
-	env.Blockers = bindRuntimeArgvValue(env.Blockers, executable).([]any)
+	env.Data = bindRuntimeArgvValueUsing(env.Data, selectExecutable).(map[string]any)
+	env.Items = bindRuntimeArgvValueUsing(env.Items, selectExecutable).([]any)
+	env.Blockers = bindRuntimeArgvValueUsing(env.Blockers, selectExecutable).([]any)
 }
 
 func projectLocalRuntimeInvocation(cwd, fallback string) string {
@@ -1580,6 +1598,10 @@ func projectLocalRuntimeInvocation(cwd, fallback string) string {
 	if err != nil {
 		return fallback
 	}
+	return relativeRuntimeInvocation(cwd, fixedProjectRuntime(root), fallback)
+}
+
+func fixedProjectRuntime(root string) string {
 	executableName := "specify-runtime"
 	if goruntime.GOOS == "windows" {
 		executableName += ".exe"
@@ -1587,6 +1609,13 @@ func projectLocalRuntimeInvocation(cwd, fallback string) string {
 	entrypoint := filepath.Join(root, ".specify", "bin", executableName)
 	info, err := os.Lstat(entrypoint)
 	if err != nil || !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
+		return ""
+	}
+	return entrypoint
+}
+
+func relativeRuntimeInvocation(cwd, entrypoint, fallback string) string {
+	if entrypoint == "" {
 		return fallback
 	}
 	relative, err := filepath.Rel(cwd, entrypoint)
@@ -1604,7 +1633,39 @@ func projectLocalRuntimeInvocation(cwd, fallback string) string {
 	return relative
 }
 
+// A returned argv may explicitly address a different project's runtime.
+// Keep the usual short local entrypoint for commands in this project, but
+// never send a cross-project command to the current project's fixed binary.
+func runtimeArgvExecutable(argv []string, currentRoot, localExecutable, processExecutable string) string {
+	root := ""
+	for i := 1; i < len(argv); i++ {
+		switch {
+		case argv[i] == "--project-root" && i+1 < len(argv):
+			root = argv[i+1]
+			i++
+		case strings.HasPrefix(argv[i], "--project-root="):
+			root = strings.TrimPrefix(argv[i], "--project-root=")
+		}
+	}
+	if !filepath.IsAbs(root) {
+		return localExecutable
+	}
+	root = filepath.Clean(root)
+	currentRoot = filepath.Clean(currentRoot)
+	if root == currentRoot || (goruntime.GOOS == "windows" && strings.EqualFold(root, currentRoot)) {
+		return localExecutable
+	}
+	if entrypoint := fixedProjectRuntime(root); entrypoint != "" {
+		return entrypoint
+	}
+	return processExecutable
+}
+
 func bindRuntimeArgvValue(value any, executable string) any {
+	return bindRuntimeArgvValueUsing(value, func([]string) string { return executable })
+}
+
+func bindRuntimeArgvValueUsing(value any, executable func([]string) string) any {
 	switch typed := value.(type) {
 	case map[string]any:
 		if typed == nil {
@@ -1612,22 +1673,31 @@ func bindRuntimeArgvValue(value any, executable string) any {
 		}
 		result := make(map[string]any, len(typed))
 		for key, item := range typed {
-			result[key] = bindRuntimeArgvValue(item, executable)
+			result[key] = bindRuntimeArgvValueUsing(item, executable)
 		}
 		return result
 	case []any:
 		result := make([]any, len(typed))
 		for index, item := range typed {
-			result[index] = bindRuntimeArgvValue(item, executable)
+			result[index] = bindRuntimeArgvValueUsing(item, executable)
 		}
 		if len(result) > 0 && result[0] == "specify-runtime" {
-			result[0] = executable
+			argv := make([]string, len(result))
+			for i, item := range result {
+				text, ok := item.(string)
+				if !ok {
+					argv = nil
+					break
+				}
+				argv[i] = text
+			}
+			result[0] = executable(argv)
 		}
 		return result
 	case []string:
 		result := append([]string{}, typed...)
 		if len(result) > 0 && result[0] == "specify-runtime" {
-			result[0] = executable
+			result[0] = executable(typed)
 		}
 		return result
 	default:
@@ -1683,6 +1753,7 @@ func defaultCapabilities() []string {
 		"cognition.closeout.repair",
 		"cognition.closeout.replay",
 		"cognition.closeout.recovery.v1",
+		"cognition.closeout.path-recovery.v1",
 		"cognition.closeout.binding.v1",
 		"cognition.closeout.binding.begin",
 		"cognition.closeout.binding.seal",
@@ -1772,6 +1843,7 @@ func defaultCapabilities() []string {
 		"e2e.init",
 		"e2e.status",
 		"e2e.compact",
+		"e2e.desktop-gui-evidence.v1",
 		"e2e.task-show",
 		"e2e.scope-add",
 		"e2e.task-start",
@@ -2281,6 +2353,8 @@ func capabilitySummary(id string) string {
 		return "Replay one exact digest-bound pending intent, or the intent bound to a legacy blocked scope receipt."
 	case "cognition.closeout.recovery.v1":
 		return "Recover an exact current cognition closeout intent without replacing its source basis."
+	case "cognition.closeout.path-recovery.v1":
+		return "Admit verified typed path changes against active coverage and expose recoverable closeout queue heads."
 	case "cognition.closeout.binding.v1", "cognition.closeout.binding.begin", "cognition.closeout.binding.seal", "cognition.closeout.binding.check":
 		return "Bind exact native Work, source bytes, actual owned delta, dependencies, validation observations and accepted-output versions."
 		return "Require exact pending-intent recovery before a standalone receipt or terminal workflow close."

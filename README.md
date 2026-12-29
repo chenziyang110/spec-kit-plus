@@ -190,7 +190,10 @@ execution, independent effect checks and visual/human acceptance stay separate.
 The shared `specify-runtime e2e` owner freezes each requested target and all
 seven stages, pins worker submissions and independent reviews, and requires
 leader acceptance before a dependent task starts. It rejects missing acceptance
-rows, stale evidence and premature full-scope closeout. A complete failed-run
+rows, stale evidence and premature full-scope closeout. Desktop GUI scopes
+require native process/window evidence, before/after screenshots, observed
+interaction and independent readback; unit tests or a browser preview cannot
+replace them. Missing real desktop tools/captures remain blocked. A complete failed-run
 report can feed repair without being counted as a passing prerequisite; changed
 inputs or counterevidence reopen affected downstream work. Both prompt profiles
 negotiate the same runtime capabilities. Independent agents still inspect the
@@ -1239,12 +1242,12 @@ Conditional gates and follow-up commands:
 - Derived UI comparison reports use the narrower owner: `specify-runtime evidence visual-compare --feature-dir <feature-dir> --task-id <Txxx> --input-json '<observed-comparison-json>' --format json`. The agent supplies observed matrix/evidence facts; the runtime derives approved design/handoff bindings, exact coverage, tolerance, deviations, canonical path, and digest from `task-index.json`. Generic artifact mutation of these reports is rejected.
 - See [Project Cognition Runtime](#project-cognition-runtime) for empty-project bootstrap behavior and brownfield first-baseline routing.
 - Workflow-owned mutation closeout is planner-first and shared-runtime-owned: each source-changing `sp-*` workflow calls `cognition closeout-plan` with its registry-owned literal canonical id, receipt scope, `--scope-mode explicit`, and one `--changed-path` per owned path. The Agent fills only returned semantic/disposition/verification fields and executes `apply_argv`; it does not manually sequence update, validate-build, complete-refresh, and mutation-receipt. Shared `cognition closeout apply` rejects missing passing verification before mutation, runs the eligible deterministic tail, and records the bound receipt. If the exact latest `ready|no_op` update is in `pending_finalization`, it automatically recovers one direct predecessor under the shared lock before admitting the current update; it does not scan older history or finalize failed validation. A blocked recovery preserves exact current mutation accounting without committing a graph update. `scope_result_state` describes this workflow's paths, while project-wide `result_state`, `global_freshness`, and `global_debt_reasons` preserve broader truth; `scope_ready` lets a successful current scope close without hiding unrelated project debt. `sp-map-update` remains the external/manual maintenance workflow for user edits, interrupted workflow repair, explicit map maintenance, and follow-up repair.
-- Atomic recovery persists a mutation intent before any repair and holds the same update lock through older-intent drain, status repair, current update, validation, finalization, and the scope receipt. A `predecessor_recovery_blocked` receipt cannot close the workflow. Supported bounded path debt runs `cognition identity-repair plan` then digest-bound `cognition identity-repair apply`, followed by `cognition closeout replay`; a later mutation closeout drains older intents automatically.
+- Atomic recovery checks typed inputs before persisting a new mutation intent and holds the same update lock through older-intent drain, status repair, current update, validation, finalization, and the scope receipt. Strict overlapping inputs settle older owners first. A `predecessor_recovery_blocked` receipt cannot close the workflow. Supported bounded path debt runs `cognition identity-repair plan` then digest-bound `cognition identity-repair apply`, followed by `cognition closeout replay`; a later mutation closeout drains older intents automatically.
 - The canonical implementation example is `specify-runtime cognition closeout-plan --workflow sp-implement --format json`; other mutation workflows substitute their own registry-owned literal canonical id and explicit receipt scope.
 - The planner chooses `update_mode=delta_session` for leased delta capture or `update_mode=inline_json` for a bounded inline payload. Delta mode exposes `delta_append_draft.argv_prefix`; `update_argv` and other display-only command templates remain compatibility and diagnostic output, while the Agent executes the structured `apply_argv`.
 - The Agent completes returned `unknown_path_dispositions`, `verification_evidence`, and `generated_surface_notes`. Missing or failed verification evidence stops the closeout before any mutation.
 - The closeout result selects the finalization branch. Clean completion additionally requires `status=ok` and `readiness=query_ready`, a current bound `update_id`, and a matching receipt; otherwise the outcome stays partial or recorded-only without overstating project freshness.
-- Closeout validates every verification row, path boundary, and applicable
+- Closeout validates every verification row, path boundary, typed path constraints, and applicable
   commit range before persisting an intent; a passing row cannot hide a failed
   or malformed row. For a stranded older intent, execute `recovery_argv` or
   `specify-runtime cognition closeout inspect --intent-id <id> --format json`,
@@ -1257,6 +1260,11 @@ Conditional gates and follow-up commands:
   usable map to bypass malformed evidence. Both profiles and all installers
   require inspect/repair capabilities; upgrading the CLI alone does not update
   a project's pinned runtime. See the [upgrade and repair guide](docs/upgrade.md).
+- An adoptable add/modify with missing coverage can create provisional path and
+  alias rows on the existing baseline, including while replaying an old intent.
+  Project-wide `cognition status` and `cognition doctor` expose `closeout_queue`
+  separately from graph freshness; use its exact head inspection route before
+  retrying pending closeouts.
 - Closeout agents should use `known_unknowns` only for blockers that make the cognition update unsafe to trust. If unrelated dirty or untracked working-tree paths were excluded by explicit workflow-owned paths, record that as `confidence_notes` or `boundary.initial_dirty_paths`, not as blocking `known_unknowns`.
 - Use `map-update` for localized stale cognition refresh recommendations, external/manual changed-path map maintenance, and ordinary existing-baseline gaps; use `map-scan` followed by `map-build` only for first/missing/unusable baseline, schema failure, schema v1 or old broad-schema rebuild-required readiness, zero active-generation `path_index` rows, missing or invalid `alias_index`, `explicit_rebuild_requested`, or `baseline_identity_invalid`.
 - For the first brownfield cognition baseline, run `sp-map-scan` followed by `sp-map-build` when you want a map baseline. `build-from-scan` adapts the accepted legacy-compatible scan package into a versioned proposal and runs the deterministic cognition proposal compiler before SQLite publication; conflicts block before graph-store mutation. Compilation proves structural publication safety, not repository behavior, so compiled graph rows remain advisory route candidates. The pair is map-maintenance complete only when scan acceptance and build acceptance pass: `specify-runtime cognition validate-scan --format json` and `specify-runtime cognition validate-build --format json`. Ordinary workflows may continue from live repository evidence when the map is missing, stale, or blocked.

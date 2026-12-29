@@ -5,6 +5,12 @@ report, checks collection/attempt evidence against the frozen case bindings,
 and invokes the existing `e2e_coverage.py` audit. It does not install a runner,
 write workflow state, repair production behavior, or grant acceptance.
 
+For desktop GUI scopes, a successful runner report is supporting evidence,
+not a substitute for actual native window operation, before/after PNGs and
+independent state observations. Use the [desktop evidence gate and native
+adapter route](sp-e2e.md#native-desktop-gui-evidence-gate) in addition to any
+selected runner audit. Missing native interaction/capture remains blocked.
+
 The source-checkout commands below work from the project root. Generated
 projects use `.specify/scripts/shared/` instead of `scripts/shared/` once the
 installation/readiness gates have been verified. See

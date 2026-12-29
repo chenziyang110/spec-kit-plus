@@ -114,6 +114,56 @@ func TestCognitionScopeAvailabilityConsumesActualNativeCompiledPacket(t *testing
 	t.Logf("actual-native-stale-dependency-output=%s", stdout.String())
 }
 
+func TestIssue174CognitionCheckActualBoundedTaskPacket(t *testing.T) {
+	root, feature, featureRef := newImplementedTaskRecoveryFixture(t)
+	index := readImplementJSONFile(t, filepath.Join(feature, "task-index.json"))
+	task := index["tasks"].([]any)[1].(map[string]any)
+	task["read_scope"] = []any{"deps/**"}
+	task["expected_write_scope"] = []any{"src/**"}
+	writeTaskRuntimeFixture(t, filepath.Join(feature, "task-index.json"), index)
+	writeTaskRuntimeFixture(t, filepath.Join(root, ".specify", "templates", "task-packet-template.json"), map[string]any{"ui_contract": map[string]any{"fidelity_level": "none"}})
+	files := []string{"src/t002.go", "deps/nested/config.txt"}
+	paths := workerPlannerFixture(t, root, files)
+	owner, err := store.OpenExisting(paths)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range files {
+		raw, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(path)))
+		if err != nil {
+			owner.Close()
+			t.Fatal(err)
+		}
+		if _, err := owner.DB().ExecContext(context.Background(), `UPDATE evidence SET content_hash=? WHERE source_path=?`, "sha256:"+fileContentSHA256(raw), path); err != nil {
+			owner.Close()
+			t.Fatal(err)
+		}
+	}
+	owner.Close()
+	compiled := assertTaskRuntimeCommandOK(t, []string{"implement", "packet-compile", "--feature-dir", featureRef, "--task-id", "T002", "--format", "json"})
+	packetRef := stringValue(compiled["path"])
+	packet := readImplementJSONFile(t, filepath.Join(root, filepath.FromSlash(packetRef)))
+	if !equalCloseoutPaths(anyStringSlice(packet["read_scope"]), []string{"deps/**"}) || !equalCloseoutPaths(anyStringSlice(packet["write_scope"]), []string{"src/**"}) {
+		t.Fatalf("compiler did not preserve declared subtree scope: %v", packet)
+	}
+	var stdout, stderr bytes.Buffer
+	code := Run([]string{"cognition", "check", "--task-packet", packetRef, "--format", "json"}, &stdout, &stderr, "test")
+	if code != 0 {
+		t.Fatalf("bounded task packet unusable: code=%d out=%s err=%s", code, stdout.String(), stderr.String())
+	}
+	data := requireObject(t, decodeJSONObject(t, stdout.Bytes()), "data")
+	scope := requireObject(t, data, "scope")
+	if data["scope_ready"] != true || data["source_changes_authorized"] != false || !equalCloseoutPaths(anyStringSlice(scope["read_scope"]), []string{"deps"}) || !equalCloseoutPaths(anyStringSlice(scope["write_scope"]), []string{"src"}) {
+		t.Fatalf("bounded scope readiness lost or granted writes: %s", stdout.String())
+	}
+	announced := assertTaskRuntimeCommandOK(t, []string{"execution", "announce", "--project-root", root, "--activity-id", "issue-174-bounded-scope", "--workflow", "implement", "--agent-id", "test-worker", "--adapter-id", "codex", "--work-packet-file", packetRef, "--work-packet-sha256", stringValue(compiled["sha256"]), "--format", "json"})
+	activity := requireObject(t, announced, "execution_activity")
+	writes := anyStringSlice(activity["planned_write_scope"])
+	if !closeoutPathSet(writes)["src"] || closeoutPathSet(writes)["src/**"] || closeoutPathSet(writes)["deps"] {
+		t.Fatalf("scope check and native ownership disagree: %v", writes)
+	}
+}
+
 func TestCognitionScopeAvailabilityPublicEntrypointsDoNotGrantWriteOrAcceptance(t *testing.T) {
 	root := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(root, ".specify"), 0755); err != nil {

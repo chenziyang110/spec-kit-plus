@@ -2,6 +2,13 @@ When closeout reports `repair_update_or_replay_intent` or a blocked queued
 intent, keep the parent workflow active. Stop retrying the same failing apply
 while the intent and cause are unchanged:
 
+Project-wide `cognition status` and `cognition doctor` expose
+`closeout_queue` separately from graph freshness. Use its head and
+`inspect_argv` even if the graph reports `query_ready`. A legacy adoptable
+add/modify with missing coverage can be replayed with its original digest on a
+runtime that provides `cognition.closeout.path-recovery.v1`; do not rewrite it,
+change the disposition merely to unblock it, or rebuild the map.
+
 1. Execute returned `recovery_argv`, or run
    `{{specify-subcmd:specify-runtime cognition closeout inspect --intent-id <blocked_intent_id> --format json}}`.
    Without `--intent-id`, inspect lists compact pending cards. Select the exact

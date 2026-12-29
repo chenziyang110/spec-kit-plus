@@ -127,6 +127,10 @@ output in a new run directory. Relative book/trace paths resolve under `--root`.
 A v2 book contains `schema_version`, `scope`, `source_revision`, hashed `sources`,
 `requirements`, `operations`, `conditions`, `scenarios`, `discovery_gaps` and
 `exclusions`.
+Set `surface: desktop_gui` on each operation requiring real desktop window
+interaction and keep it consistent with the runtime scope. Canonical desktop
+target names also activate native desktop evidence checks. Other operations
+may use `surface: other`; never use it to downgrade a GUI scenario.
 Every standard dimension from `catalog` appears in every operation's
 `dimensions`; custom dimensions are additive. Decisions contain `disposition`,
 `reason` and bound `source_refs`. Side-effecting operations cannot omit a
@@ -207,6 +211,19 @@ oracle observation (same fields plus `outcome: passed`), and successful cleanup
 with observation/evidence. Evidence kinds must match oracle channels. Missing
 cases are `not_run`; failed-then-passed attempts remain `flaky`. Partial traces,
 discovery gaps, unobserved oracles and unsuccessful cleanup cannot close a run.
+
+For each passing desktop GUI trace attempt, add `desktop_gui` with actual
+`driver` (`uia|accessibility|desktop_visual|native_driver|human`), `executable`,
+positive integer `process_id`, `window_id`, distinct `before_screenshot_ref`
+and `after_screenshot_ref` (actual PNGs), nonempty `actions` entries with
+`action`, `target` and `observed`, and nonempty `readback_refs` containing
+independent non-image state evidence paths. The screenshot artifacts must be
+registered as visual evidence linked to the same attempt's step observations;
+readback artifacts must be typed state evidence linked to its oracle
+observations. Evidence elsewhere in the trace does not satisfy those bindings.
+A unit/static test or browser renderer cannot replace the native window;
+missing interaction or capture is a blocked scenario. See the
+[native desktop evidence gate and Windows adapter](sp-e2e.md#native-desktop-gui-evidence-gate).
 
 Never prefill results from expected behavior. Obtain actual observations from
 the live tools, retain original captures/action logs, and distinguish what the

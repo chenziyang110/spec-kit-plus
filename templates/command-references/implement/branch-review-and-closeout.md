@@ -22,6 +22,19 @@ Preserved Contract: implementation is task-driven, uses validated packets for de
 9. If `task-next` or `resume-audit` returns `reason_code: task-reopen-required`, execute the runtime-provided `implement task-reopen` action with the observed task/workflow revisions plus explicit reason and evidence. Preserve its immutable receipt, do not substitute stage-level `workflow reopen`, and if a workflow blocker remains active, clear it only through the returned `workflow.resolve` action.
 10. Continue automatically until complete or genuinely blocked.
 
+For terminal Implement proof after the item Activities complete, use one joined
+Work, not a task packet's Work ID. Reuse an active exact `implement:<feature-id>`
+Work if it owns the join; otherwise register it with `work begin --task-ref
+implement:<feature-id> --summary <join-summary> --agent-id <id> --adapter-id <id>`.
+Use the returned Work ID and fence with `work claim --current-work-id <id>
+--current-work-fence <fence> --task-ref implement:<feature-id> --write-scope-json
+<exact-path-array>` for the accepted product boundary and necessary feature
+artifacts. Preserve all existing Work conflicts; finish accepted item Activities
+through their normal owner before acquiring their scope. Use the joined
+`SPECIFY_WORK_ID` / `SPECIFY_WORK_FENCE` for binding begin, convergence, seal,
+apply and terminal handoff. Do not re-run accepted tasks or create a Git commit
+just to close out an unborn branch. The binding must have an empty `item_id`.
+
 After accepted source-changing joins and before the existing final convergence
 attempt, first call the planner in the shared inline closeout contract for the
 owned changed paths, then use its inputs to begin the native work/source binding.

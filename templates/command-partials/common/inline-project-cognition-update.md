@@ -5,7 +5,7 @@ Workflow-owned mutation closeout is not an external map-maintenance handoff and 
 Before mutation closeout, require the supported recovery contract:
 
 ```text
-{{specify-subcmd:specify-runtime api ensure --capabilities cognition.closeout.recovery.v1,cognition.worker-delta.v1,cognition.closeout.binding.v1,cognition.scoped-registration.v1 --format json}}
+{{specify-subcmd:specify-runtime api ensure --capabilities cognition.closeout.recovery.v1,cognition.closeout.path-recovery.v1,cognition.worker-delta.v1,cognition.closeout.binding.v1,cognition.scoped-registration.v1 --format json}}
 ```
 
 Missing capability requires runtime repair or upgrade before closeout.
@@ -100,7 +100,7 @@ Use `known_unknowns` only for blockers that make the cognition update unsafe to 
 
 For each `unknown_path_dispositions[]` item, set `agent_disposition` to exactly one allowed value:
 
-- `adoptable`: verified new path inside this workflow-owned scope; it may be recorded in changed/scope paths and verified adoptable paths do not become blocking `known_unknowns`.
+- `adoptable`: verified path inside this workflow-owned scope, including a Git-tracked modification missing from the active path index. Keep the planner's operation; the runtime adopts missing live-path coverage provisionally or refreshes existing coverage. Delete/rename and explicit node ownership still require valid endpoints. Verified adoptable paths do not become blocking `known_unknowns`.
 - `review_only`: path informed review but is not adopted into changed coverage.
 - `ignored`: preserve the disposition in audit-only `path_changes`, but do not place the path in graph-changing `changed_paths`, route indexes, graph evidence, aliases, or minimal live reads.
 - `blocking_known_unknown`: record it as a known unknown and report partial or blocked cognition closeout.
@@ -132,7 +132,15 @@ of those facts or proof that semantic closeout is complete. Never import a parti
 package as a replacement for the whole graph, invent registration identities or
 integrity fields, or enter a full map workflow merely to add a local fact.
 
-For new or changed semantic facts, use the shared apply registration draft.
+A consistent `greenfield_empty` baseline gaining its first code needs a full
+baseline, not sparse scoped registration. Only the verified joined Implement
+rebuild-debt closeout below can finish source delivery without graph registration;
+carry the unresolved semantic coverage into the first full baseline. If scoped
+registration is explicitly required for this task or a draft was already prepared,
+do not drop it to use the debt path: build the full baseline first and retry the
+bound closeout. Do not relabel missing semantic registration as graph readiness.
+
+For other new or changed semantic facts, use the shared apply registration draft.
 In inline mode, add `scoped_registration` to the completed planner payload and
 send that same payload to `apply_argv` stdin. In delta mode, first append the
 required closeout evidence, then send only the registration draft to the returned
@@ -177,12 +185,14 @@ Shared closeout keys on the current scope separately from the project-wide state
 - `scope_result_state=ready|no_op` and project-wide `result_state=ready|no_op`: `closeout apply` internally runs `{{specify-subcmd:specify-runtime cognition validate-build --format json}}` and then `{{specify-subcmd:specify-runtime cognition complete-refresh --format json}}`. Only `status=ok` plus `readiness=query_ready` creates the validate-build receipt bound to the latest update ID, outcome, and active generation; clean completion requires that receipt-bound finalizer to succeed. Until it succeeds, the runtime gate withholds Compass/query as pending finalization.
 - `closeout_state=scope_ready`: this workflow's explicit paths succeeded, while unrelated pre-existing project debt remains in `global_debt_reasons`. The runtime writes a current-update-bound, closeable receipt without falsely finalizing global freshness; report the global debt separately instead of relabeling this workflow's paths as failed.
 - `scope_result_state=partial_refresh`: useful update data was written, but the final workflow state must report partial cognition closeout, `partial_refresh_reasons`, and the returned `minimal_live_reads`. Missing `verification[result=passed]` is rejected before mutation as `closeout_status=needs_agent_input`, preventing the old avoidable `missing_passing_verification_result` partial; fill the evidence and rerun `apply_argv`; do not route that defect to `sp-map-update`. If verified workflow-owned paths still remain in `review_paths`, report implementation completion separately from cognition maintenance and name `{{invoke:map-update}}` as follow-up repair.
-- `needs_rebuild`: report the exact rebuild condition and route to `{{invoke:map-scan}}`, then `{{invoke:map-build}}`.
+- `needs_rebuild`: report the exact rebuild condition and route to `{{invoke:map-scan}}`, then `{{invoke:map-build}}`. For the first source change on a consistent `greenfield_empty` baseline, shared apply can record `closeout_state=mark-dirty`, `allowed_close=true`, and `graph_debt.cause_code=greenfield_baseline_has_project_code` only for current sealed **joined Implement** Work after accepted tasks and passing convergence. Finish the verified Implement handoff while keeping the graph rebuild visible. No sparse graph coverage or durable update intent is published; scoped registration still requires the first full baseline. A standalone dirty receipt or pending intent cannot substitute for this proof.
 - `blocked`: report the runtime or validation blocker and the exact recovery command.
 - `recorded`: legacy recorded-only output; treat it as partial or blocked, never as clean completion.
 
-Shared apply writes a durable mutation intent before recovery and owns the whole
-tail under the same update lock: older-intent drain, status projection repair,
+Shared apply validates typed path changes before writing a new durable
+mutation intent. `input_rejected` does not enqueue that input; if an older overlapping
+intent had to replay first, its update IDs are reported separately. Valid
+intents own the whole tail under the same update lock: older-intent drain, status projection repair,
 one direct predecessor recovery, current update, validation, bound receipt,
 eligible finalization, and scope receipt. A crash or another mutation workflow
 cannot cross-bind updates; rerunning the same closeout resumes its intent, while
@@ -190,6 +200,9 @@ another closeout drains older intents first. When runtime agreement reports
 `pending_finalization`, it recovers only the exact `ready|no_op` predecessor and
 must not scan older unrelated history or finalize failed/non-`query_ready` validation;
 the compact result remains `predecessor_recovery`.
+
+Project-wide cognition status/doctor expose `closeout_queue` independently of
+graph readiness; follow the queue head's `inspect_argv` when recovery is needed.
 
 If predecessor recovery blocks, the runtime writes the non-closeable
 `predecessor_recovery_blocked` receipt with exact `changed_paths` and keeps the
@@ -219,7 +232,7 @@ An existing intent retains its inspect/repair/replay route. Runtime
 unavailability, unknown owned scope or untrustworthy verification cannot
 produce a closeable fallback.
 
-Greenfield / empty-graph minimum: when the baseline is `greenfield_empty` or compass returns no adoptable paths, agents must still record a terminal cognition outcome (`no_op` or `mark-dirty` with reason). Skipping because “there is no graph to update” is not compliant.
+Greenfield / empty-graph minimum: run the native planner and shared apply with exact owned paths even before the first Git commit. A graph with no business-code coverage is not proof of source readiness. Keep any first-baseline rebuild debt visible and follow the returned recovery action; never generate a standalone legacy receipt to bypass a terminal binding.
 
 ### Durable mutation receipt (all source-changing workflows)
 

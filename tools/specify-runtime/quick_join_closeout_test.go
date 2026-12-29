@@ -12,12 +12,21 @@ import (
 )
 
 func TestQuickJoinRecoversCurrentManualSingleItemCloseout(t *testing.T) {
-	root, workspace, id := newUnboundQuickOptimizationFixture(t)
+	testQuickJoinRecoversCurrentManualSingleItemCloseout(t, "src/a.go", "src/a.go")
+}
+
+func TestIssue173QuickJoinRecoversDeclaredDirectoryScope(t *testing.T) {
+	testQuickJoinRecoversCurrentManualSingleItemCloseout(t, "src/**", "src")
+}
+
+func testQuickJoinRecoversCurrentManualSingleItemCloseout(t *testing.T, declaredScope, claimedScope string) {
+	t.Helper()
+	root, workspace, id := newUnboundQuickOptimizationFixture(t, declaredScope)
 	scope := projectRelativeSlash(root, workspace)
 	r3SeedGraph(t, root, []string{"src/a.go"})
 	writeTaskRuntimeFixture(t, filepath.Join(root, ".specify", "integration.json"), map[string]any{"integration": "codex"})
 	const activityID = "manual-quick-q1"
-	claims := []string{"src/a.go", scope, ".planning/quick/index.json", ".specify/project-cognition"}
+	claims := []string{claimedScope, scope, ".planning/quick/index.json", ".specify/project-cognition"}
 	code, announced := invokeCoordinationCLI(t,
 		"execution", "announce", "--project-root", root, "--activity-id", activityID,
 		"--workflow", "quick", "--subject-id", id, "--item-id", "Q1",

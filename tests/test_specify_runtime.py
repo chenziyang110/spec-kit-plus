@@ -212,12 +212,14 @@ def test_runtime_handshake_allows_unrelated_additive_capabilities(monkeypatch: p
 
 
 @pytest.mark.parametrize("missing", [
-    "e2e.init", "e2e.status", "e2e.compact", "e2e.task-show", "e2e.scope-add", "e2e.task-start",
+    "e2e.init", "e2e.status", "e2e.compact", "e2e.desktop-gui-evidence.v1",
+    "e2e.task-show", "e2e.scope-add", "e2e.task-start",
     "e2e.task-submit", "e2e.review-start", "e2e.review-submit",
     "e2e.task-accept", "e2e.reopen", "e2e.close",
 ])
 def test_runtime_handshake_rejects_partial_e2e_owner(monkeypatch: pytest.MonkeyPatch, missing: str) -> None:
     runtime = _load_runtime()
+    assert missing in runtime.REQUIRED_CAPABILITIES
     monkeypatch.setattr(
         runtime, "_runtime_handshake",
         lambda *_a, **_k: {

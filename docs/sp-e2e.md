@@ -108,7 +108,7 @@ Both profiles begin with a bounded capability negotiation through the installed
 project launcher. The executable name below denotes that resolved launcher:
 
 ```sh
-specify-runtime api ensure --capabilities e2e.init,e2e.status,e2e.compact,e2e.task-show,e2e.scope-add,e2e.task-start,e2e.task-submit,e2e.review-start,e2e.review-submit,e2e.task-accept,e2e.reopen,e2e.close --format json
+specify-runtime api ensure --capabilities e2e.init,e2e.status,e2e.compact,e2e.task-show,e2e.scope-add,e2e.task-start,e2e.task-submit,e2e.review-start,e2e.review-submit,e2e.task-accept,e2e.reopen,e2e.close,e2e.desktop-gui-evidence.v1 --format json
 specify-runtime api pack --capabilities e2e.init,e2e.scope-add,e2e.task-submit,e2e.review-submit --include-schema --format json
 ```
 
@@ -252,6 +252,114 @@ The supplied native wrapper supports serial pytest and local Playwright Test.
 Other platforms can use working visual/control tools, an existing validated
 adapter or an explicit human route. Method coverage across platforms is
 separate from having executed and verified every platform in this environment.
+
+### Native desktop GUI evidence gate
+
+For an actual desktop window interaction, freeze `surface: desktop_gui` in the
+E2E plan's scope row and the scenario book's corresponding operation. Canonical
+desktop target names also activate the gate, even if mislabeled `other`.
+Non-GUI test operations (for example an independent CLI or API) belong in
+separately declared scopes. Do not downgrade a GUI target to a runner-only
+scope after discovering that interaction is unavailable.
+
+Both profiles negotiate `e2e.desktop-gui-evidence.v1`. For desktop scopes, each
+passing Stage 3 or Stage 4 worker check contains the following `desktop_gui`
+object; all file references are canonical project-relative paths and are also
+listed in the row's `evidence_refs`:
+
+| Field | Stage 3 readiness | Stage 4 execution |
+| --- | --- | --- |
+| `driver` | Actual route: `uia`, `accessibility`, `desktop_visual`, `native_driver` or `human` | Same requirement |
+| `executable`, `process_id`, `window_id` | Observed executable, positive integer PID, and live target window identity | Same requirement, for the actual execution |
+| `before_screenshot_ref` | Real PNG of the observed native window | Real pre-action PNG |
+| `after_screenshot_ref` | Not required | Real post-action PNG at a distinct path |
+| `actions` | Probe actual control/input readiness | Nonempty list of actual `{action, target, observed}` records |
+| `readback_refs` | Probe the required observation channel | Nonempty array of independent non-image state evidence paths |
+
+Each passing desktop GUI scenario trace attempt includes the execution-shaped
+`desktop_gui` object. Register both PNG paths as hashed visual evidence of
+that attempt's step observations, and link typed non-image readback files to
+that attempt's oracle observations (for example filesystem, API, database or
+observed native accessibility state). Screenshots do not substitute for
+durable-effects readback. When state legitimately stays visually unchanged,
+before/after PNGs can have equal content hashes; never alter a capture to force
+a difference. One actual execution may substantiate multiple related acceptance
+rows, but not unrelated scenarios. A passing unit test, browser render, static
+analysis, installation-directory check or signature verification does not
+constitute native desktop GUI evidence. Missing capabilities/actions/captures
+or readback block the affected scope. When proof is unavailable, omit the
+`desktop_gui` object from a nonpassing row/attempt rather than copying template
+placeholders; preserve obtained evidence and the concrete blocker. Planning-only
+remains planning-only; the
+runtime and audit do not authenticate human/model actions or prove correct
+oracles. Independent review of actual evidence remains mandatory.
+
+### Windows: use a native driver in an isolated interactive session
+
+Prefer available desktop interaction and screenshot tools that can actually
+operate and inspect the requested native window. If absent, an existing
+[pywinauto UI Automation adapter](https://pywinauto.readthedocs.io/en/latest/HowTo.html)
+is a recommended Windows fallback. Probe its availability in the selected
+Python environment with `python -c "import pywinauto"`; do not automatically
+install software, elevate privileges, or change the user's desktop/session.
+Use an explicitly authorized disposable fixture, exact native build and a
+test-owned interactive display/session where the target can be captured without
+other windows or private desktop content. A GUI session locked or unavailable
+for reliable control/capture is a blocker, not a passing test environment.
+
+A bounded UIA procedure (adapt to live selectors and the real scenario):
+
+1. Launch the exact approved executable/arguments in the isolated fixture, or
+   connect only to the verified PID of that test-owned process. A launcher may
+   start another process; record the actual window-owning executable and PID.
+2. Inspect the process's native top-level windows and controls. Select the
+   actual observed handle and AutomationId/control type; never connect by
+   guessed title, global coordinates or arbitrary user process.
+3. The following adapter calls operate on those observed values, not fixture
+   placeholders to guess from the code:
+
+   ```python
+   from pywinauto import Application
+
+   app = Application(backend="uia").connect(process=owned_pid)
+   window = app.window(handle=observed_handle)
+   window.wait("visible enabled ready", timeout=10)
+   assert window.wrapper_object().element_info.process_id == owned_pid
+   window.print_control_identifiers()  # inspect the isolated fixture's controls
+   window.capture_as_image().save(before_path, "PNG")
+   window.child_window(auto_id=observed_edit_id, control_type="Edit").set_edit_text(value)
+   # Read the actual control value and observe its expected state before continuing.
+   window.child_window(auto_id=observed_button_id, control_type="Button").invoke()
+   # Wait for the real, bounded product completion predicate; reacquire the target
+   # if the action opens a new window or changes the control tree.
+   window.capture_as_image().save(after_path, "PNG")
+   ```
+
+   The PID, handle, control IDs, value and distinct output paths must come from
+   the real run, not example values. Use UIA patterns supported by that control
+   and inspect captures after each decisive action. If controls are not exposed,
+   use an available native visual/keyboard route against the verified isolated
+   window rather than claiming the browser renderer or a mock passed.
+4. Independently read the actual application or fixture state (for example,
+   read resulting file bytes using a filesystem tool, not application success
+   text), preserve its typed evidence file and the observed action sequence,
+   bind the exact PNGs and readback into `desktop_gui` and the trace, and check
+   the real oracle. Gracefully close/reset only your own fixture and confirm
+   cleanup. If any step cannot be performed or inspected, mark it blocked.
+
+On a Windows PowerShell host with UIA support, the built-in
+`UIAutomationClient` / `UIAutomationTypes` assemblies also expose
+`[System.Windows.Automation.AutomationElement]::FromHandle($handle)` for a
+verified process window, `FindFirst` with a scoped AutomationId property
+condition and `InvokePattern.Invoke()` / `ValuePattern.SetValue()` when the
+inspected control supports them. A trusted screenshot tool (or
+`System.Drawing.Graphics.CopyFromScreen` cropped to the verified unobscured
+window on an isolated interactive desktop) can capture the actual window PNG.
+Do not replace missing capture/inspection with UIA text-only output; keep the
+same evidence gate. Neither adapter is installed or executed automatically by
+Spec Kit Plus.
+
+### Shared frozen inputs and run binding
 
 Keep hashes of fixture definitions, seed inputs and setup scripts separate from
 run evidence for temporary objects that tests intentionally rename/delete.

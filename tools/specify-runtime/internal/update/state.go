@@ -715,37 +715,58 @@ func RunUpdate(paths rt.Paths, input UpdateInput) (UpdatePayload, error) {
 }
 
 func (runtime *LockedRuntime) RunUpdate(input UpdateInput) (UpdatePayload, error) {
-	paths := runtime.paths
+	resolved, err := resolveUpdateInput(runtime.paths, input)
+	if err != nil {
+		return UpdatePayload{}, err
+	}
+	payload, err := runResolvedUpdate(runtime.paths, resolved.input, resolved.changed, resolved.ignored, resolved.boundary)
+	if err == nil && resolved.boundary != nil {
+		payload.UpdateOutcome = resolved.boundary.Outcome
+		payload.Boundary = resolved.boundary
+	}
+	return payload, err
+}
+
+// Resolve the exact typed changes and boundary without publishing any graph
+// state. Closeout admission and update execution use the same resolution.
+type resolvedUpdateInput struct {
+	input    UpdateInput
+	changed  []string
+	ignored  []string
+	boundary *boundary.Result
+}
+
+func resolveUpdateInput(paths rt.Paths, input UpdateInput) (resolvedUpdateInput, error) {
 	if input.PayloadFile != "" && input.PayloadJSON != "" {
-		return UpdatePayload{}, fmt.Errorf("provide at most one of payload file or inline payload JSON")
+		return resolvedUpdateInput{}, fmt.Errorf("provide at most one of payload file or inline payload JSON")
 	}
 	if input.PayloadFile != "" {
 		raw, err := os.ReadFile(input.PayloadFile)
 		if err != nil {
-			return UpdatePayload{}, err
+			return resolvedUpdateInput{}, err
 		}
 		payload, err := ParseUpdatePayload(raw, input.VerificationOverride)
 		if err != nil {
-			return UpdatePayload{}, err
+			return resolvedUpdateInput{}, err
 		}
 		input = applyPayloadFileInput(input, payload)
 	}
 	if input.PayloadJSON != "" {
 		payload, err := ParseUpdatePayload([]byte(input.PayloadJSON), input.VerificationOverride)
 		if err != nil {
-			return UpdatePayload{}, err
+			return resolvedUpdateInput{}, err
 		}
 		input = applyPayloadFileInput(input, payload)
 	}
 	if input.DeltaSessionID != "" {
-		return runDeltaSessionUpdate(paths, input)
+		return resolveDeltaSessionUpdate(paths, input)
 	}
 	if input.VerificationOverride != nil {
 		input.Verification = append([]VerificationEvidence{}, input.VerificationOverride...)
 	}
 	pathChanges, err := normalizePathChanges(input.PathChanges)
 	if err != nil {
-		return UpdatePayload{}, err
+		return resolvedUpdateInput{}, err
 	}
 	input.PathChanges = pathChanges
 	workflowOwned := normalizePaths(input.Boundary.WorkflowOwnedPaths)
@@ -754,7 +775,7 @@ func (runtime *LockedRuntime) RunUpdate(input UpdateInput) (UpdatePayload, error
 		input.ScopePaths = intersectStrings(input.ScopePaths, workflowOwned)
 		input.PathChanges, err = filterPathChangesByWorkflowOwned(input.PathChanges, workflowOwned)
 		if err != nil {
-			return UpdatePayload{}, err
+			return resolvedUpdateInput{}, err
 		}
 	}
 	changed := append([]string{}, input.ChangedPaths...)
@@ -765,7 +786,7 @@ func (runtime *LockedRuntime) RunUpdate(input UpdateInput) (UpdatePayload, error
 	if len(changed) == 0 && len(workflowOwned) == 0 {
 		derived, err := rt.GitChangedPaths(paths.Root)
 		if err != nil {
-			return UpdatePayload{}, err
+			return resolvedUpdateInput{}, err
 		}
 		changed = derived
 	}
@@ -777,9 +798,9 @@ func (runtime *LockedRuntime) RunUpdate(input UpdateInput) (UpdatePayload, error
 	input.PathChanges, kept = convertIgnoredRenameTargetsToDeletes(input.PathChanges, kept, ignored)
 	input.PathChanges = filterPathChanges(input.PathChanges, kept)
 	if err := validateChangedPaths(kept); err != nil {
-		return UpdatePayload{}, err
+		return resolvedUpdateInput{}, err
 	}
-	return runResolvedUpdate(paths, input, kept, ignored, nil)
+	return resolvedUpdateInput{input: input, changed: kept, ignored: ignored}, nil
 }
 
 func recoverPendingPredecessorLocked(paths rt.Paths) (*PredecessorRecovery, error) {
@@ -967,15 +988,20 @@ func runResolvedUpdate(paths rt.Paths, input UpdateInput, changed []string, igno
 		return UpdatePayload{}, err
 	}
 	input.PathChanges = completePathChanges(changed, input.PathChanges, pathNodeIDs)
-	auditPathChanges := append([]changemodel.PathChange{}, input.PathChanges...)
-	auditPathChanges = append(auditPathChanges, ignoredDispositionChanges...)
-	sort.Slice(auditPathChanges, func(i, j int) bool { return auditPathChanges[i].Path < auditPathChanges[j].Path })
 	greenfieldRebuildRequired := baselineStatus.BaselineKind == rt.BaselineKindGreenfieldEmpty && len(changed) > 0
+	requestedPathChanges := append([]changemodel.PathChange{}, input.PathChanges...)
+	requestedPathChanges = append(requestedPathChanges, ignoredDispositionChanges...)
+	sort.Slice(requestedPathChanges, func(i, j int) bool { return requestedPathChanges[i].Path < requestedPathChanges[j].Path })
+	coverageReconciled := false
 	if !greenfieldRebuildRequired {
+		coverageReconciled = reconcileAdoptablePathOperations(input.PathChanges, pathNodeIDs)
 		if err := validatePathChangesAgainstRuntime(input.PathChanges, pathNodeIDs); err != nil {
 			return UpdatePayload{}, err
 		}
 	}
+	auditPathChanges := append([]changemodel.PathChange{}, input.PathChanges...)
+	auditPathChanges = append(auditPathChanges, ignoredDispositionChanges...)
+	sort.Slice(auditPathChanges, func(i, j int) bool { return auditPathChanges[i].Path < auditPathChanges[j].Path })
 	refreshScopePaths := pathChangeLookupPaths(changed, input.PathChanges)
 	graphChanges := graphMutationPathChanges(input.PathChanges)
 	closurePaths := pathChangeLookupPaths(graphMutationPaths(graphChanges), graphChanges)
@@ -1005,6 +1031,11 @@ func runResolvedUpdate(paths rt.Paths, input UpdateInput, changed []string, igno
 	}
 	if strings.TrimSpace(input.CloseoutIntentID) != "" {
 		updateAttrs["closeout_intent_id"] = strings.TrimSpace(input.CloseoutIntentID)
+	}
+	if coverageReconciled {
+		// The durable intent and its digest remain untouched. Record both the
+		// requested Git/path operation and the actual graph operation.
+		updateAttrs["requested_path_changes"] = requestedPathChanges
 	}
 	if greenfieldRebuildRequired {
 		storePathChanges = nil
@@ -1309,7 +1340,7 @@ func splitIgnoredPathChanges(values []changemodel.PathChange) ([]changemodel.Pat
 	ignored := []string{}
 	for _, value := range values {
 		if value.Disposition != nil && *value.Disposition == changemodel.DispositionIgnored {
-			ignored = append(ignored, value.Path)
+			ignored = append(ignored, value.Path, value.OldPath)
 			continue
 		}
 		kept = append(kept, value)
@@ -1374,6 +1405,37 @@ func completePathChanges(changed []string, values []changemodel.PathChange, path
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
 	return out
+}
+
+// A repository add/modify is not necessarily an add/modify in the active
+// graph. With an explicit adoptable disposition the two live-path operations
+// reconcile coverage: adopt a missing row, refresh an existing one. Replaying
+// an older intent therefore neither duplicates coverage nor loses its scope.
+// Rename/delete still require real endpoint coverage. A modify that names a
+// specific previously mapped node also requires that mapping to exist.
+func reconcileAdoptablePathOperations(values []changemodel.PathChange, pathNodeIDs map[string]string) bool {
+	reconciled := false
+	for i := range values {
+		value := &values[i]
+		if !value.MutatesGraph() || value.OldPath != "" {
+			continue
+		}
+		switch value.Operation {
+		case changemodel.OperationAdd, changemodel.OperationModify:
+			operation := changemodel.OperationModify
+			if pathNodeIDs[value.Path] == "" {
+				if value.Operation == changemodel.OperationModify && value.NodeID != "" {
+					continue
+				}
+				operation = changemodel.OperationAdd
+			}
+			if operation != value.Operation {
+				value.Operation = operation
+				reconciled = true
+			}
+		}
+	}
+	return reconciled
 }
 
 func validatePathChangesAgainstRuntime(values []changemodel.PathChange, pathNodeIDs map[string]string) error {
@@ -1926,26 +1988,26 @@ func blockingBoundaryWarnings(values []string) []string {
 	return out
 }
 
-func runDeltaSessionUpdate(paths rt.Paths, input UpdateInput) (UpdatePayload, error) {
+func resolveDeltaSessionUpdate(paths rt.Paths, input UpdateInput) (resolvedUpdateInput, error) {
 	cfg, err := config.Load(paths.Root)
 	if err != nil {
-		return UpdatePayload{}, err
+		return resolvedUpdateInput{}, err
 	}
 	bundle, err := delta.Load(paths.RuntimeDir, input.DeltaSessionID)
 	if err != nil {
-		return UpdatePayload{}, err
+		return resolvedUpdateInput{}, err
 	}
 	if strings.TrimSpace(input.ExpectedDeltaDigest) != "" {
 		digest, err := delta.Digest(bundle)
 		if err != nil {
-			return UpdatePayload{}, err
+			return resolvedUpdateInput{}, err
 		}
 		if digest != strings.TrimSpace(input.ExpectedDeltaDigest) {
-			return UpdatePayload{}, fmt.Errorf("delta session digest changed after closeout intent validation")
+			return resolvedUpdateInput{}, fmt.Errorf("delta session digest changed after closeout intent validation")
 		}
 	}
 	if err := ValidateDeltaInput(bundle, input.VerificationOverride); err != nil {
-		return UpdatePayload{}, err
+		return resolvedUpdateInput{}, err
 	}
 	input = applyDeltaBundleInput(input, bundle)
 	if input.VerificationOverride != nil {
@@ -1953,12 +2015,12 @@ func runDeltaSessionUpdate(paths rt.Paths, input UpdateInput) (UpdatePayload, er
 	}
 	input.PathChanges, err = normalizePathChanges(input.PathChanges)
 	if err != nil {
-		return UpdatePayload{}, err
+		return resolvedUpdateInput{}, err
 	}
 
 	gitDiff, err := gitDiffPathsFromCommitRange(paths.Root, input.CommitRange)
 	if err != nil {
-		return UpdatePayload{}, err
+		return resolvedUpdateInput{}, err
 	}
 	result := boundary.Resolve(boundary.ResolveInput{
 		Root:         paths.Root,
@@ -1974,18 +2036,12 @@ func runDeltaSessionUpdate(paths rt.Paths, input UpdateInput) (UpdatePayload, er
 		resolvedInput.Boundary.WorkflowOwnedPaths,
 	)
 	if err != nil {
-		return UpdatePayload{}, err
+		return resolvedUpdateInput{}, err
 	}
 	kept, extraIgnored := ignore.Load(paths.Root).Filter(result.ChangedPaths)
 	resolvedInput.PathChanges = filterPathChanges(resolvedInput.PathChanges, normalizePaths(kept))
 	ignored := normalizePaths(append(result.IgnoredPaths, extraIgnored...))
-	payload, err := runResolvedUpdate(paths, resolvedInput, normalizePaths(kept), ignored, &result)
-	if err != nil {
-		return UpdatePayload{}, err
-	}
-	payload.UpdateOutcome = result.Outcome
-	payload.Boundary = &result
-	return payload, nil
+	return resolvedUpdateInput{input: resolvedInput, changed: normalizePaths(kept), ignored: ignored, boundary: &result}, nil
 }
 
 func updatePathAccounting(kept []string, ignored []string) map[string]boundary.PathAccounting {
@@ -2117,6 +2173,9 @@ func normalizePathChanges(values []changemodel.PathChange) ([]changemodel.PathCh
 		if err := value.Validate(); err != nil {
 			return nil, err
 		}
+		if value.OldPath != "" && (value.Operation != changemodel.OperationRename || value.OldPath == value.Path) {
+			return nil, fmt.Errorf("invalid path change %q: old_path is only valid for a rename to a different path", value.Path)
+		}
 		if priorIndex, ok := seenPaths[value.Path]; ok {
 			prior := out[priorIndex]
 			if prior.OldPath != value.OldPath || prior.Operation != value.Operation || prior.NodeID != value.NodeID || !sameDisposition(prior.Disposition, value.Disposition) {
@@ -2127,6 +2186,18 @@ func normalizePathChanges(values []changemodel.PathChange) ([]changemodel.PathCh
 		}
 		seenPaths[value.Path] = len(out)
 		out = append(out, value)
+	}
+	endpoints := map[string]bool{}
+	for _, value := range out {
+		for _, path := range []string{value.Path, value.OldPath} {
+			if path == "" {
+				continue
+			}
+			if endpoints[path] {
+				return nil, fmt.Errorf("path %q appears in multiple typed changes", path)
+			}
+			endpoints[path] = true
+		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
 	return out, nil

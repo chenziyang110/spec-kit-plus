@@ -36,3 +36,25 @@ func TestCognitionRecoveryCapabilityNegotiatesExistingOwner(t *testing.T) {
 		}
 	}
 }
+
+func TestCognitionPathRecoveryCapabilityNegotiatesExistingSurface(t *testing.T) {
+	const capability = "cognition.closeout.path-recovery.v1"
+	for _, args := range [][]string{
+		{"api", "ensure", "--capabilities", capability, "--format", "json"},
+		{"api", "show", capability, "--format", "json"},
+	} {
+		var stdout, stderr bytes.Buffer
+		if code := Run(args, &stdout, &stderr, "test"); code != 0 {
+			t.Fatalf("%v exit=%d stdout=%s stderr=%s", args, code, &stdout, &stderr)
+		}
+		if args[1] == "show" {
+			payload := decodeJSONObject(t, stdout.Bytes())
+			item := requireObject(t, requireObject(t, payload, "data"), "capability")
+			if !strings.Contains(fmt.Sprint(item["command"]), "cognition closeout]") ||
+				!strings.Contains(fmt.Sprint(item["input_contract"]), "provisional adoption") ||
+				!strings.Contains(fmt.Sprint(item["output_contract"]), "closeout_queue") {
+				t.Fatalf("path recovery points to an unsupported surface or omits its contract: %#v", item)
+			}
+		}
+	}
+}

@@ -212,11 +212,14 @@ func runImplementCloseout(args []string, stdout io.Writer) int {
 	}
 	// Source-changing implement must refresh project cognition before handoff freeze.
 	if err := requireMutationCognitionReceipt(feature, "sp-implement"); err != nil {
+		gate := mutationCognitionStatus(feature)
+		gate["allowed_close"] = false
+		gate["terminal_blocker"] = err.Error()
 		env := NewEnvelope("blocked", "implement closeout blocked by missing project cognition mutation receipt")
 		env.Data = map[string]any{
 			"status":             "blocked",
 			"feature_dir":        feature,
-			"cognition_closeout": mutationCognitionStatus(feature),
+			"cognition_closeout": gate,
 			"error":              err.Error(),
 		}
 		env.Blockers = []any{err.Error()}
@@ -248,6 +251,7 @@ func runImplementCloseout(args []string, stdout io.Writer) int {
 		"implementation_handoff": handoffPayload,
 		"transaction":            transactionReceipt,
 		"next_command":           "sp-review (Classic) or spx-review (Advanced)",
+		"cognition_closeout":     mutationCognitionStatus(feature),
 	}
 	if view == "full" {
 		payload["artifact_validation"] = map[string]any{

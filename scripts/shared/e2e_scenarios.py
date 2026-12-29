@@ -12,8 +12,10 @@ from datetime import datetime
 import hashlib
 import json
 from pathlib import Path, PurePosixPath
+import struct
 import sys
 from typing import Any
+import zlib
 
 DIMENSIONS = {
     "happy_path": "What observable user goal and durable outcome must succeed?",
@@ -34,6 +36,15 @@ DIMENSIONS = {
 CHANNELS = {"visual", "filesystem", "api", "cli", "database", "log", "accessibility", "human"}
 STATUSES = {"passed", "failed", "blocked", "skipped", "not_run"}
 MAX_RECORDS = 10000
+DESKTOP_SURFACES = {"desktop_gui", "other"}
+DESKTOP_TARGETS = {
+    "desktop", "desktop-gui", "native-desktop", "windows-desktop", "desktop-windows",
+    "linux-desktop", "desktop-linux", "macos-desktop", "desktop-macos",
+    "darwin-desktop", "desktop-darwin",
+}
+DESKTOP_DRIVERS = {"uia", "accessibility", "desktop_visual", "native_driver", "human"}
+DESKTOP_READBACK_CHANNELS = {"filesystem", "api", "cli", "database", "log", "accessibility"}
+PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 
 
 class ScenarioError(ValueError):
@@ -136,7 +147,10 @@ def structure(book: dict, root: Path) -> tuple[dict, dict, dict, list]:
     obligations = []
     timing_by_operation = {}
     for identity, operation in operations.items():
-        obj(operation, "id title entrypoint source_refs assumptions side_effects dimensions checkpoints events", identity)
+        obj(operation, "id title entrypoint source_refs assumptions side_effects dimensions checkpoints events surface", identity)
+        surface = operation.get("surface", "other")
+        need(isinstance(surface, str) and surface in DESKTOP_SURFACES,
+             f"{identity}.surface: expected desktop_gui or other")
         for key in ("title", "entrypoint"):
             text(operation.get(key), f"{identity}.{key}")
         refs(operation.get("source_refs"), source_paths, f"{identity}.source_refs")
@@ -214,6 +228,9 @@ def structure(book: dict, root: Path) -> tuple[dict, dict, dict, list]:
             text(oracle.get("check"), "oracle.check")
         if scenario["execution"] == "visual":
             need(any(o["channel"] == "visual" for o in oracles.values()), "visual route needs visual oracle")
+        if operation.get("surface") == "desktop_gui":
+            need(any(o["channel"] in DESKTOP_READBACK_CHANNELS for o in oracles.values()),
+                 f"{identity}: desktop_gui scenario needs an independent state readback oracle")
         if operation["side_effects"]:
             need(any(o["channel"] not in {"visual", "accessibility", "human"} for o in oracles.values()),
                  "side effects require an independent readback oracle, not only a screenshot")
@@ -376,9 +393,146 @@ def check(book: dict, root: Path) -> dict:
             "qualification": "Declared design accounting only: not executed tests, discovery completeness, semantic oracle correctness, visual acceptance, or release safety."}
 
 
+def desktop_target(target: str) -> bool:
+    # Exact platform declarations only; a name containing "desktop" is not
+    # evidence of a GUI contract. Custom product targets can declare surface.
+    return target.strip().lower().replace("_", "-").replace(" ", "-").replace(":", "-") in DESKTOP_TARGETS
+
+
+def validate_png_scanlines(compressed: bytes, width: int, height: int, depth: int,
+                           color: int, interlace: int, label: str) -> None:
+    # Bound the decompressed stream to the exact scanline layout, including
+    # Adam7 interlacing; no third-party image decoder or unbounded inflation.
+    channels = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}[color]
+    passes = ((0, 0, 1, 1),) if interlace == 0 else (
+        (0, 0, 8, 8), (4, 0, 8, 8), (0, 4, 4, 8), (2, 0, 4, 4),
+        (0, 2, 2, 4), (1, 0, 2, 2), (0, 1, 1, 2),
+    )
+    layout = []
+    for x, y, dx, dy in passes:
+        w, h = (width - x + dx - 1) // dx, (height - y + dy - 1) // dy
+        if w > 0 and h > 0:
+            layout.append(((w * channels * depth + 7) // 8 + 1, h))
+    expected = sum(stride * h for stride, h in layout)
+    need(0 < expected <= 256 * 1024**2, f"{label}: excessive PNG scanline data")
+    inflater = zlib.decompressobj()
+    try:
+        pixels = inflater.decompress(compressed, expected + 1)
+    except zlib.error as exc:
+        raise ScenarioError(f"{label}: invalid PNG compressed pixel stream") from exc
+    need(len(pixels) == expected and inflater.eof and not inflater.unused_data and not inflater.unconsumed_tail,
+         f"{label}: incomplete or invalid PNG scanline data")
+    offset = 0
+    for stride, h in layout:
+        need(all(pixels[i] <= 4 for i in range(offset, offset + stride * h, stride)),
+             f"{label}: invalid PNG scanline filter")
+        offset += stride * h
+
+
+def validate_png_capture(root: Path, record: dict, label: str) -> None:
+    """Check bounded PNG structure and image stream, not screenshot attestation."""
+    name = record["path"]
+    data = (root / name).read_bytes()
+    need(hashlib.sha256(data).hexdigest() == record["sha256"], f"{label}: stale evidence: {name}")
+    need(data.startswith(PNG_SIGNATURE), f"{label}: expected PNG capture: {name}")
+    offset = len(PNG_SIGNATURE)
+    compressed = bytearray()
+    palette_entries = 0
+    following_data = False
+    while offset + 12 <= len(data):
+        length, kind = struct.unpack_from(">I4s", data, offset)
+        end = offset + length + 12
+        need(end <= len(data), f"{label}: truncated PNG chunk: {name}")
+        checksum, = struct.unpack_from(">I", data, end - 4)
+        need(zlib.crc32(memoryview(data)[offset + 4:end - 4]) == checksum,
+             f"{label}: invalid PNG chunk checksum: {name}")
+        if offset == len(PNG_SIGNATURE):
+            need(kind == b"IHDR" and length == 13, f"{label}: invalid PNG header: {name}")
+            width, height, depth, color, compression, filters, interlace = struct.unpack_from(">IIBBBBB", data, offset + 8)
+            allowed_depths = {0: {1, 2, 4, 8, 16}, 2: {8, 16}, 3: {1, 2, 4, 8}, 4: {8, 16}, 6: {8, 16}}
+            need(0 < width <= 16384 and 0 < height <= 16384 and width * height <= 64_000_000
+                 and depth in allowed_depths.get(color, set()) and compression == filters == 0
+                 and interlace in {0, 1}, f"{label}: invalid bounded PNG dimensions/format: {name}")
+        elif kind == b"IHDR":
+            need(False, f"{label}: duplicate PNG header: {name}")
+        elif kind == b"PLTE":
+            need(not compressed and palette_entries == 0 and 0 < length <= 768 and length % 3 == 0,
+                 f"{label}: invalid PNG palette: {name}")
+            palette_entries = length // 3
+        elif kind == b"IDAT":
+            need(not following_data, f"{label}: nonconsecutive PNG data chunks: {name}")
+            compressed.extend(memoryview(data)[offset + 8:end - 4])
+        elif kind == b"IEND":
+            need(bool(compressed) and length == 0 and end == len(data)
+                 and (color != 3 or 0 < palette_entries <= 2**depth), f"{label}: incomplete PNG capture: {name}")
+            validate_png_scanlines(compressed, width, height, depth, color, interlace, label)
+            return
+        elif compressed:
+            following_data = True
+        offset = end
+    need(False, f"{label}: incomplete PNG capture: {name}")
+
+
+def picture_bytes(data: bytes) -> bool:
+    return (data.startswith((PNG_SIGNATURE, b"\xff\xd8\xff", b"GIF87a", b"GIF89a",
+                             b"II*\0", b"MM\0*", b"\0\0\1\0", b"\0\0\2\0"))
+            or (data.startswith(b"RIFF") and data[8:12] == b"WEBP")
+            or (data.startswith(b"BM") and data[6:10] == b"\0" * 4))
+
+
+def validate_desktop_gui(proof: Any, root: Path, by_path: dict, evidence: dict, steps: dict,
+                         oracles: dict, expected_oracles: dict, checked_pngs: set, label: str) -> None:
+    """Gate a declared GUI pass using this attempt's bound original evidence."""
+    need(proof is not None, f"{label}: desktop_gui evidence required; record blocked if real native interaction is unavailable")
+    proof = obj(proof, "driver executable process_id window_id before_screenshot_ref after_screenshot_ref actions readback_refs", label)
+    need(text(proof.get("driver"), f"{label}.driver") in DESKTOP_DRIVERS, f"{label}: unsupported desktop driver kind")
+    text(proof.get("executable"), f"{label}.executable")
+    text(proof.get("window_id"), f"{label}.window_id")
+    pid = proof.get("process_id")
+    need(type(pid) is int and pid > 0, f"{label}.process_id: positive integer required")
+    for action in rows(proof.get("actions"), f"{label}.actions"):
+        obj(action, "action target observed", f"{label}.actions")
+        for field in ("action", "target", "observed"):
+            text(action.get(field), f"{label}.actions.{field}")
+
+    before = text(proof.get("before_screenshot_ref"), f"{label}.before_screenshot_ref")
+    after = text(proof.get("after_screenshot_ref"), f"{label}.after_screenshot_ref")
+    need(before != after, f"{label}: before and after captures must be distinct")
+    step_order = {}
+    for offset, step in enumerate(steps.values()):
+        for ref in step["evidence_ids"]:
+            step_order.setdefault(ref, offset)
+    for name in (before, after):
+        record = by_path.get(name)
+        need(record is not None and record["kind"] == "visual" and record["id"] in step_order,
+             f"{label}: PNG capture must be bound to this attempt's steps: {name}")
+        if name not in checked_pngs:
+            validate_png_capture(root, record, label)
+            checked_pngs.add(name)
+    first, last = by_path[before], by_path[after]
+    need(not (root / before).samefile(root / after), f"{label}: before and after captures must be distinct files")
+    need(stamp(first["captured_at"]) <= stamp(last["captured_at"]) and step_order[first["id"]] <= step_order[last["id"]],
+         f"{label}: before screenshot must precede after screenshot")
+
+    oracle_refs = {ref for identity, oracle in oracles.items() for ref in oracle["evidence_ids"]
+                   if evidence[ref]["kind"] == expected_oracles[identity]["channel"] in DESKTOP_READBACK_CHANNELS}
+    for name in strings(proof.get("readback_refs"), f"{label}.readback_refs"):
+        record = by_path.get(name)
+        need(record is not None and record["id"] in oracle_refs and name not in {before, after}
+             and record["sha256"] not in {first["sha256"], last["sha256"]},
+             f"{label}: independent state readback must be bound to a matching oracle in this attempt: {name}")
+        path = root / name
+        data = path.read_bytes()
+        need(hashlib.sha256(data).hexdigest() == record["sha256"], f"{label}: stale readback: {name}")
+        need(path.suffix.lower() not in {".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp", ".tif", ".tiff", ".svg", ".ico"}
+             and path.name.lower() != "workflow-ledger.md" and bool(data.strip()) and not picture_bytes(data),
+             f"{label}: readback must not be an image, mutable workflow ledger or empty file: {name}")
+
+
 def audit(book: dict, trace: dict, root: Path) -> dict:
     design = check(book, root)
     scenarios = indexed(book["scenarios"], "scenarios", False)
+    operations = indexed(book["operations"], "operations")
     obj(trace, "schema_version book_sha256 source_revision run_id target executor started_at finished_at evidence results", "trace")
     need(type(trace.get("schema_version")) is int and trace["schema_version"] == 1, "trace: invalid schema_version")
     need(trace.get("book_sha256") == design["book_sha256"] and trace.get("source_revision") == book["source_revision"], "stale trace binding")
@@ -390,17 +544,17 @@ def audit(book: dict, trace: dict, root: Path) -> dict:
     started, finished = stamp(trace.get("started_at")), stamp(trace.get("finished_at"))
     need(finished >= started, "finished_at precedes started_at")
     evidence = indexed(trace.get("evidence"), "evidence", False)
-    paths = set()
+    by_path = {}
     for item in evidence.values():
         obj(item, "id kind path sha256 captured_at", "evidence")
         need(item.get("kind") in CHANNELS | {"action_log"}, "invalid evidence kind")
         name = text(item.get("path"), "evidence.path")
-        need(name not in paths, "duplicate evidence path")
-        paths.add(name)
+        need(name not in by_path, "duplicate evidence path")
+        by_path[name] = item
         need(item.get("sha256") == file_hash(root, name), f"stale evidence: {name}")
         need(started <= stamp(item.get("captured_at")) <= finished, "evidence outside run time window")
 
-    def observations(value: Any, expected: dict, label: str, oracle: bool = False) -> None:
+    def observations(value: Any, expected: dict, label: str, oracle: bool = False) -> dict:
         actual = indexed(value, label)
         need(set(actual) == set(expected), f"{label}: missing/unknown observations")
         if not oracle:
@@ -413,7 +567,9 @@ def audit(book: dict, trace: dict, root: Path) -> dict:
                 need(item.get("outcome") == "passed", f"{label}: unverified oracle cannot pass")
                 need(any(evidence[r]["kind"] == expected[identity]["channel"] for r in bound),
                      f"{label}: oracle requires matching evidence channel")
+        return actual
 
+    checked_pngs = set()
     outcomes = {}
     for result in rows(trace.get("results"), "results", False):
         obj(result, "id attempts", "result")
@@ -421,16 +577,21 @@ def audit(book: dict, trace: dict, root: Path) -> dict:
         need(identity in scenarios and identity not in outcomes, "unknown/duplicate scenario result")
         scenario = scenarios[identity]
         statuses = []
-        for attempt in rows(result.get("attempts"), "attempts"):
-            obj(attempt, "status reason steps oracles cleanup", "attempt")
+        for index, attempt in enumerate(rows(result.get("attempts"), "attempts"), start=1):
+            obj(attempt, "status reason steps oracles cleanup desktop_gui", "attempt")
             status = text(attempt.get("status"), "attempt.status")
             need(status in STATUSES, "invalid attempt status")
             statuses.append(status)
             if status != "passed":
                 text(attempt.get("reason"), "nonpass reason")
                 continue
-            observations(attempt.get("steps"), indexed(scenario["steps"], "steps"), "step observations")
-            observations(attempt.get("oracles"), indexed(scenario["oracles"], "oracles"), "oracle observations", True)
+            steps = observations(attempt.get("steps"), indexed(scenario["steps"], "steps"), "step observations")
+            expected_oracles = indexed(scenario["oracles"], "oracles")
+            oracles = observations(attempt.get("oracles"), expected_oracles, "oracle observations", True)
+            if (operations[scenario["operation"]].get("surface") == "desktop_gui"
+                    or desktop_target(trace["target"]) or "desktop_gui" in attempt):
+                validate_desktop_gui(attempt.get("desktop_gui"), root, by_path, evidence, steps, oracles,
+                                     expected_oracles, checked_pngs, f"{identity}.attempts[{index}].desktop_gui")
             cleanup = obj(attempt.get("cleanup"), "status observation evidence_ids", "cleanup")
             need(cleanup.get("status") == "passed", "cleanup not verified")
             text(cleanup.get("observation"), "cleanup.observation")
@@ -495,6 +656,7 @@ def schemas(version: int = 1) -> dict:
         "checkpoints": array_of(record({"id": string, "observation": string}), False),
         "events": array_of(record({"id": string, "change": string, "checkpoints": texts}), False),
     })
+    operation["properties"]["surface"] = enum(DESKTOP_SURFACES)
     scenario = record({
         "id": string, "operation": string, "title": string, "dimensions": texts, "requirements": texts,
         "technique": texts, "priority": enum({"critical", "high", "normal"}), "preconditions": texts,
@@ -534,6 +696,13 @@ def schemas(version: int = 1) -> dict:
     cleanup = record({"status": enum(STATUSES), "observation": string, "evidence_ids": texts})
     attempt = record({"status": enum(STATUSES), "reason": string, "steps": array_of(observation),
                       "oracles": array_of(observed_oracle), "cleanup": cleanup}, ["status"])
+    attempt["properties"]["desktop_gui"] = record({
+        "driver": enum(DESKTOP_DRIVERS), "executable": string,
+        "process_id": {"type": "integer", "minimum": 1}, "window_id": string,
+        "before_screenshot_ref": string, "after_screenshot_ref": string,
+        "actions": array_of(record({"action": string, "target": string, "observed": string})),
+        "readback_refs": texts,
+    })
     attempt["allOf"] = [{"if": {"properties": {"status": {"const": "passed"}}},
                           "then": {"required": ["steps", "oracles", "cleanup"]},
                           "else": {"required": ["reason"]}}]

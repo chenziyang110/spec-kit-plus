@@ -81,7 +81,11 @@ func (service quickService) deriveQuickJoinedBinding(workspacePath string, recei
 	// item's write scope as a dependency, so require the existing validated
 	// source snapshot to cover that exact scope.
 	productScope := []string{}
-	for _, ref := range doc.Decision.Items[0].WriteScope {
+	writes, err := normalizeQuickResultScopes(doc.Decision.Items[0].WriteScope)
+	if err != nil {
+		return nil, fmt.Errorf("joined Quick item write scope: %w", err)
+	}
+	for _, ref := range writes {
 		if isQuickDerivedIndex(ref, receipt.Scope) {
 			continue
 		}

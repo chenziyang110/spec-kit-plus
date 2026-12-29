@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/chenziyang110/spec-kit-plus/tools/specify-runtime/internal/closeout"
 	rt "github.com/chenziyang110/spec-kit-plus/tools/specify-runtime/internal/runtime"
 	"github.com/chenziyang110/spec-kit-plus/tools/specify-runtime/internal/runtimegate"
 )
@@ -154,6 +155,15 @@ func mutationCognitionRecoveryArgv(scopeDir, workflow string, changedPaths []str
 	if canonicalErr != nil {
 		canonical = workflow
 	}
+	// A completed Implement stage can recover its retained path accounting through
+	// the native result owner. Never use repository-wide dirty state as a
+	// substitute for an accepted workflow boundary.
+	if canonical == "sp-implement" && len(changedPaths) == 0 && err == nil {
+		changedPaths, _ = recordedImplementRecoveryPaths(paths.Root, scopeDir)
+		if len(changedPaths) == 0 {
+			return []string{"specify-runtime", "board", "show", "--project-root", paths.Root, "--format", "json"}
+		}
+	}
 	argv := []string{"specify-runtime", "cognition", "closeout-plan", "--workflow", canonical, "--scope-dir", scopeDir, "--scope-mode", "explicit"}
 	if err == nil {
 		argv = append(argv, "--project-root", paths.Root)
@@ -162,6 +172,29 @@ func mutationCognitionRecoveryArgv(scopeDir, workflow string, changedPaths []str
 		argv = append(argv, "--changed-path", path)
 	}
 	return append(argv, "--format", "json")
+}
+
+func recordedImplementRecoveryPaths(root, scopeDir string) ([]string, error) {
+	scope, err := filepath.Rel(root, scopeDir)
+	if err != nil {
+		return nil, err
+	}
+	scope = filepath.ToSlash(scope)
+	merge, err := closeout.CollectWorkerResults(root, "sp-implement", scope)
+	if err != nil {
+		return nil, err
+	}
+	if merge == nil {
+		return nil, fmt.Errorf("native Implement retained path accounting is unavailable")
+	}
+	// Use the exact same denominator as the planner, including retained edits
+	// from rejected/failed attempts. These paths are not write authorization.
+	for _, ref := range merge.ChangedPaths {
+		if !closeoutBindingProductPath(ref, scope) {
+			return nil, fmt.Errorf("retained path %s requires native ownership reconciliation", ref)
+		}
+	}
+	return normalizedCloseoutPaths(merge.ChangedPaths), nil
 }
 
 func mutationCognitionRecoveryText(scopeDir, workflow string, changedPaths []string) string {
@@ -176,7 +209,14 @@ func mutationCognitionRecoveryText(scopeDir, workflow string, changedPaths []str
 		}
 	}
 	if len(argv) > 2 && argv[2] == "closeout-plan" {
-		return strings.Join(quoted, " ") + "; supply one --changed-path per exact workflow-owned path, complete truthful agent fields, and execute returned apply_argv (which owns the receipt)"
+		text := strings.Join(quoted, " ") + "; reconcile one --changed-path per exact workflow-owned path, complete truthful agent fields, and execute returned apply_argv (which owns the receipt)"
+		if canonical, _ := normalizeMutationWorkflowID(workflow); canonical == "sp-implement" {
+			text += "; after accepted item Activities complete, use the joined native Work task_ref implement:" + filepath.Base(scopeDir) + " (work begin/claim the exact owned scope and required closeout artifacts); set its SPECIFY_WORK_ID and SPECIFY_WORK_FENCE, begin the binding before retrying the existing convergence gate, then seal and apply it. Do not repeat accepted tasks or use an item's binding as terminal proof."
+		}
+		return text
+	}
+	if len(argv) > 2 && argv[1] == "board" && argv[2] == "show" {
+		return strings.Join(quoted, " ") + "; identify or register the joined native Work task_ref implement:" + filepath.Base(scopeDir) + " and claim its confirmed exact product scope; complete native retained path accounting is unavailable for an automatic planner command. Begin a fresh joined binding and use its owned_delta for closeout-plan before convergence and apply."
 	}
 	if len(argv) > 2 && argv[2] == "archive-incompatible-store" {
 		return strings.Join(quoted, " ") + ". Run from the project root to inspect the incompatible graph without mutation. Review the returned digest-bound archive_argv before archival, rebuild with the current runtime, and resume this workflow's exact closeout. Quick may use its explicit mark-dirty fallback with a sealed current source binding while graph repair remains outstanding."

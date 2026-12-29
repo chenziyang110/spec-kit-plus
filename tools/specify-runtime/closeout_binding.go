@@ -191,6 +191,9 @@ func closeoutBindingSnapshot(root string, refs []string) (map[string]string, err
 		if ref == "" || ref == "." || filepath.IsAbs(ref) || strings.Contains(ref, "\\") {
 			return nil, fmt.Errorf("binding refs require exact project-relative paths")
 		}
+		if strings.Contains(ref, "*") {
+			return nil, fmt.Errorf("binding ref %q must be an exact project-relative file or directory, not a wildcard", ref)
+		}
 		if err := visit(ref); err != nil {
 			return nil, err
 		}
@@ -327,13 +330,32 @@ func closeoutBindingNative(root, workflow, scope, workID string) (closeoutBindin
 	if err != nil {
 		return binding, err
 	}
+	legacyWildcardScope := []string{}
 	for _, intent := range intents {
 		if intent.Confidence == runcontrol.IntentConfirmed && (intent.Status == runcontrol.WriteIntentActive || intent.Status == runcontrol.WriteIntentReleased) &&
 			closeoutBindingProductPath(intent.Path, scope) && !(workflow == "sp-quick" && isQuickDerivedIndex(intent.Path, scope)) {
+			// Older or manual Work may have stored a wildcard literally. Only
+			// the native Work owner may change claims; expanding it here would
+			// bypass the Work Board's overlap and completion-audit semantics.
+			if strings.Contains(intent.Path, "*") {
+				legacyWildcardScope = append(legacyWildcardScope, intent.Path)
+				continue
+			}
 			binding.WriteScope = append(binding.WriteScope, intent.Path)
 		}
 	}
 	binding.WriteScope = normalizedCloseoutPaths(binding.WriteScope)
+	for _, raw := range legacyWildcardScope {
+		directory, err := normalizeQuickResultScopes([]string{raw})
+		if err != nil {
+			return binding, fmt.Errorf("native Work write scope %q is an invalid literal wildcard; resolve that claim through the Work/Activity owner: %w", raw, err)
+		}
+		// A re-guarded exact directory claim already grants real ownership.
+		// Keep the old Work intent as history without hashing a fake path.
+		if !quickResultPathAllowed(directory[0], binding.WriteScope) {
+			return binding, fmt.Errorf("native Work write scope %q is a literal wildcard, not a confirmed directory claim; claim the exact directory %q through the Work/Activity owner's normal guard, then begin a new binding", raw, directory[0])
+		}
+	}
 	if len(binding.WriteScope) == 0 {
 		return binding, fmt.Errorf("binding requires native confirmed product write scope")
 	}
@@ -417,6 +439,13 @@ func closeoutBindingNative(root, workflow, scope, workID string) (closeoutBindin
 					allowed = append(allowed, row.Contract.Outputs...)
 				}
 			}
+		}
+		// The native task contract may retain terminal /** (or legacy /*),
+		// although its confirmed Work claims are concrete. Match the same
+		// bounded recursive scope semantics when auditing the actual delta.
+		allowed, err = normalizeQuickResultScopes(allowed)
+		if err != nil {
+			return binding, fmt.Errorf("native task write scope: %w", err)
 		}
 		for _, path := range binding.OwnedDelta {
 			covered := false
@@ -527,16 +556,33 @@ func closeoutBindingRequiredOwnerRefs(root, workflow, scope, item string) (map[s
 				return fmt.Errorf("required producer %s missing", id)
 			}
 			selected[id] = true
-			for _, ref := range anyStringSlice(task["read_scope"]) {
-				refs = append(refs, ref)
+			// Declared task scopes may use terminal /** or legacy /*. Hash the
+			// concrete directory and its contents, never a literal wildcard path.
+			reads, err := normalizeQuickResultScopes(anyStringSlice(task["read_scope"]))
+			if err != nil {
+				return fmt.Errorf("task %s read scope: %w", id, err)
 			}
+			refs = append(refs, reads...)
 			for _, key := range []string{"authoritative_refs", "required_refs", "policy_refs", "test_case_refs", "test_data_refs"} {
 				for _, ref := range anyStringSlice(task[key]) {
 					addArtifact(ref)
 				}
 			}
+			writes := anyStringSlice(task["expected_write_scope"])
+			// Apply the native Implement declaration contract here, not in the
+			// shared lexical normalizer: Quick and actual read paths may contain
+			// literal brackets (for example Next.js route directories).
+			for _, ref := range writes {
+				if err := validateTaskControlExpectedWriteScopeEntry(id, ref); err != nil {
+					return err
+				}
+			}
 			if id != item {
-				refs = append(refs, anyStringSlice(task["expected_write_scope"])...)
+				writes, err := normalizeQuickResultScopes(writes)
+				if err != nil {
+					return fmt.Errorf("producer %s write scope: %w", id, err)
+				}
+				refs = append(refs, writes...)
 			}
 			for _, dep := range anyStringSlice(task["dependencies"]) {
 				if err := visit(dep); err != nil {
@@ -573,7 +619,11 @@ func closeoutBindingRequiredOwnerRefs(root, workflow, scope, item string) (map[s
 			}
 			selected[id] = true
 			if id != item {
-				refs = append(refs, task.WriteScope...)
+				writes, err := normalizeQuickResultScopes(task.WriteScope)
+				if err != nil {
+					return fmt.Errorf("Quick item %s write scope: %w", id, err)
+				}
+				refs = append(refs, writes...)
 			}
 			for _, dep := range task.DependsOn {
 				if err := visit(dep); err != nil {
@@ -1171,7 +1221,15 @@ func addCloseoutBindingPlan(payload map[string]any, args []string) {
 		payload["binding_ordering"] = "consume the existing native Do session/epoch/definition/source proof through shared apply; do not begin a second verification cycle"
 		return
 	}
-	paths, err := rt.ResolvePaths(optionValue(args, "--project-root", "."))
+	// The planner resolves --project-root through its flag parser (including
+	// equals syntax and repeated flags) and emits that exact absolute root
+	// at the end of apply_argv. Do not rediscover a different project from
+	// the original flags or current working directory.
+	projectRoot := "."
+	if argv, ok := payload["apply_argv"].([]any); ok && len(argv) >= 2 && argv[len(argv)-2] == "--project-root" {
+		projectRoot = stringValue(argv[len(argv)-1])
+	}
+	paths, err := rt.ResolvePaths(projectRoot)
 	if err != nil {
 		return
 	}

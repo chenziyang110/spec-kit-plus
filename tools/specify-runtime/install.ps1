@@ -136,6 +136,12 @@ try {
     if ($handshakePayload.data.capability_ids -notcontains "cognition.closeout.recovery.v1") {
         throw "Downloaded binary lacks required cognition closeout recovery capability"
     }
+    if ($handshakePayload.data.capability_ids -notcontains "e2e.desktop-gui-evidence.v1") {
+        throw "Downloaded binary lacks required desktop GUI E2E evidence capability"
+    }
+    if ($handshakePayload.data.capability_ids -notcontains "cognition.closeout.path-recovery.v1") {
+        throw "Downloaded binary lacks required cognition closeout path recovery capability"
+    }
     if ($handshakePayload.data.capability_ids -notcontains "cognition.worker-delta.v1") {
         throw "Downloaded binary lacks required worker cognition delta capability"
     }

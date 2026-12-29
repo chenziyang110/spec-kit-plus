@@ -93,6 +93,10 @@ if [[ "$handshake" != *'"cognition.closeout.recovery.v1"'* ]]; then
   echo "Downloaded binary lacks required cognition closeout recovery capability" >&2
   exit 1
 fi
+if [[ "$handshake" != *'"cognition.closeout.path-recovery.v1"'* ]]; then
+  echo "Downloaded binary lacks required cognition closeout path recovery capability" >&2
+  exit 1
+fi
 if [[ "$handshake" != *'"cognition.worker-delta.v1"'* ]]; then
   echo "Downloaded binary lacks required worker cognition delta capability" >&2
   exit 1
@@ -123,7 +127,7 @@ for capability in "cognition.expansion.snapshot.v2" "cognition.claim-evidence.pa
     exit 1
   fi
 done
-for e2e_action in init status compact task-show scope-add task-start task-submit review-start review-submit task-accept reopen close; do
+for e2e_action in init status compact desktop-gui-evidence.v1 task-show scope-add task-start task-submit review-start review-submit task-accept reopen close; do
   if [[ "$handshake" != *"\"e2e.${e2e_action}\""* ]]; then
     echo "Downloaded binary lacks E2E verified handoffs: e2e.${e2e_action}" >&2
     exit 1

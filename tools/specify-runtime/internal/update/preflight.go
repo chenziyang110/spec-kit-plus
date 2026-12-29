@@ -1,13 +1,93 @@
 package update
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"strings"
 
+	changemodel "github.com/chenziyang110/spec-kit-plus/tools/specify-runtime/internal/changes/model"
 	"github.com/chenziyang110/spec-kit-plus/tools/specify-runtime/internal/delta"
 	rt "github.com/chenziyang110/spec-kit-plus/tools/specify-runtime/internal/runtime"
+	"github.com/chenziyang110/spec-kit-plus/tools/specify-runtime/internal/runtimegate"
+	"github.com/chenziyang110/spec-kit-plus/tools/specify-runtime/internal/store"
 )
+
+// ValidateCloseoutPathChanges performs read-only admission against the current
+// graph, using the same boundary, ignore filters, coverage reconciliation and
+// storage constraints as RunUpdate. Hold the update lock when admitting a new
+// intent. An unavailable baseline is a separate recovery concern, not proof
+// that the input is invalid; let the existing runtime recovery own that gate.
+func ValidateCloseoutPathChanges(paths rt.Paths, input UpdateInput) error {
+	_, err := PreflightCloseoutPathChanges(paths, input)
+	return err
+}
+
+// PreflightCloseoutPathChanges also identifies exact endpoints whose
+// preconditions can be invalidated by an earlier queued intent: a deletion,
+// rename, or explicit node ownership constraint. Admission must settle older
+// overlapping intents before publishing a new owner for those endpoints.
+func PreflightCloseoutPathChanges(paths rt.Paths, input UpdateInput) ([]string, error) {
+	resolved, err := resolveUpdateInput(paths, input)
+	if err != nil {
+		return nil, err
+	}
+	changes, ignored := splitIgnoredPathChanges(resolved.input.PathChanges)
+	changed := subtractStrings(resolved.changed, ignored)
+	if err := validateChangedPaths(changed); err != nil {
+		return nil, err
+	}
+	stablePaths := []string{}
+	for _, change := range changes {
+		if change.MutatesGraph() && (change.NodeID != "" || change.Operation == changemodel.OperationDelete || change.Operation == changemodel.OperationRename) {
+			stablePaths = append(stablePaths, change.Path, change.OldPath)
+		}
+	}
+	stablePaths = normalizePaths(stablePaths)
+	agreement, exists := runtimegate.CheckExisting(paths)
+	if !exists || (agreement.Status != "ok" &&
+		agreement.CauseCode != runtimegate.CauseUpdateFinalizationPending &&
+		agreement.CauseCode != runtimegate.CauseStatusLatestUpdateMismatch) {
+		return stablePaths, nil
+	}
+	if agreement.DBBaselineKind == rt.BaselineKindGreenfieldEmpty && len(changed) > 0 {
+		// Greenfield mutation deliberately routes to the first full baseline
+		// rather than publishing typed path coverage.
+		return stablePaths, nil
+	}
+	st, err := store.OpenExisting(paths)
+	if err != nil {
+		return stablePaths, err
+	}
+	defer st.Close()
+	pathNodeIDs, err := st.NodeIDsForExactPaths(context.Background(), pathChangeLookupPaths(changed, changes))
+	if err != nil {
+		return stablePaths, err
+	}
+	changes = completePathChanges(changed, changes, pathNodeIDs)
+	reconcileAdoptablePathOperations(changes, pathNodeIDs)
+	if err := validatePathChangesAgainstRuntime(changes, pathNodeIDs); err != nil {
+		return stablePaths, err
+	}
+	changes = append(changes, pathChangesWithDisposition(resolved.input.PathChanges, changemodel.DispositionIgnored)...)
+	return stablePaths, st.ValidateTypedPathChanges(context.Background(), changes)
+}
+
+// CloseoutEffectiveChangeScope returns the same source paths that would require
+// a greenfield first baseline in RunUpdate. Ignored dispositions and ignore
+// rules are accounting only; a retained rename includes both endpoints.
+func CloseoutEffectiveChangeScope(paths rt.Paths, input UpdateInput) ([]string, error) {
+	resolved, err := resolveUpdateInput(paths, input)
+	if err != nil {
+		return nil, err
+	}
+	changes, ignored := splitIgnoredPathChanges(resolved.input.PathChanges)
+	changed := subtractStrings(resolved.changed, ignored)
+	if len(changed) == 0 {
+		return nil, nil
+	}
+	return pathChangeLookupPaths(changed, changes), validateChangedPaths(changed)
+}
 
 // ParseUpdatePayload shares the actual update parser with mutation admission.
 // A repair may replace verification only; all other fields keep their semantics.

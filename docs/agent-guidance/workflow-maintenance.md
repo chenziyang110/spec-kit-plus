@@ -150,8 +150,15 @@ this historical note as a permanent or current status assertion.
 
 ### Project Cognition Schema v5 Maintenance
 
-- Cognition closeout must reject malformed or failed verification before writing
-  a pending intent. Recover older invalid verification through runtime-owned
+- Cognition closeout must reject malformed or failed verification and
+  contradictory typed path input before writing a pending intent. Validate the
+  current graph after older overlapping owners settle when explicit endpoints
+  or node identity are required. Verified adoptable add/modify reconciles live
+  path coverage without rewriting the intent; replay preserves the original
+  digest and records the requested and effective graph operation. Expose
+  pending and blocked owners in project-wide status/doctor without claiming
+  that graph readiness proves queue completion.
+  Recover older invalid verification through runtime-owned
   `cognition closeout inspect` and its exact digest-bound repair/replay argv;
   never edit/delete pending intent JSON, fabricate passing evidence, or rebuild
   a usable map merely to bypass a bad input. A verification repair is not graph

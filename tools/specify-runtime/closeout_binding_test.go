@@ -64,7 +64,7 @@ func r3SeedGraph(t *testing.T, root string, refs []string) {
 	}
 }
 
-func r3BindingFixture(t *testing.T, workflow string) (string, string, map[string]any) {
+func r3BindingFixture(t *testing.T, workflow string, extraScope ...string) (string, string, map[string]any) {
 	t.Helper()
 	root, _, _ := seedCloseoutApplyRuntime(t)
 	gitRun(t, root, "init")
@@ -77,6 +77,7 @@ func r3BindingFixture(t *testing.T, workflow string) (string, string, map[string
 	gitRun(t, root, "commit", "-m", "source binding fixture")
 	scope := "."
 	writeScope := []string{"src", mutationCognitionReceiptFileName, ".specify/project-cognition"}
+	writeScope = append(writeScope, extraScope...)
 	announced := announceExecutionCLI(t, root, "binding-"+workflow, workflow, "binding", "", writeScope, nil)
 	guarded := guardExecutionCLI(t, root, announced, executionOverviewCLI(t, root, "binding-"+workflow), writeScope, nil)
 	mustWriteScriptDomainTest(t, filepath.Join(root, "src", "app.go"), "after source change\n")
@@ -207,11 +208,14 @@ func TestR3ImplementActualTerminalNativeValidationAndAcceptedVersion(t *testing.
 	withImplementCwd(t, root)
 	index := readImplementJSONFile(t, filepath.Join(feature, "task-index.json"))
 	task := index["tasks"].([]any)[0].(map[string]any)
-	task["objective"], task["status"], task["dependencies"], task["expected_write_scope"], task["task_checks"] = "bounded source repair", "pending", []any{}, []any{"src/product.txt"}, []any{"required check"}
+	task["objective"], task["status"], task["dependencies"], task["expected_write_scope"], task["task_checks"] = "bounded source repair", "pending", []any{}, []any{"src/**"}, []any{"required check"}
+	task["read_scope"] = []any{"deps/**"}
+	dependency := filepath.Join(root, "deps", "nested", "input.txt")
+	mustWriteScriptDomainTest(t, dependency, "original input\n")
 	index["source_revision"] = "r3-source"
 	writeImplementJSONFile(t, filepath.Join(feature, "task-index.json"), index)
 	writeTaskRuntimeFixture(t, filepath.Join(root, ".specify", "templates", "task-lifecycle-template.json"), map[string]any{"version": 1, "revision": 0, "status": "pending", "validation": []any{}, "blockers": []any{}, "ui_verification": map[string]any{"applicable": false}})
-	bindImplementTestWork(t, root, scope, []string{"src/product.txt", scope, ".specify/project-cognition"})
+	bindImplementTestWork(t, root, scope, []string{"src", scope, ".specify/project-cognition"})
 	assertTaskRuntimeCommandOK(t, []string{"implement", "task-start", "--feature-dir", scope, "--task-id", "T001", "--execution-mode", "leader-direct", "--format", "json"})
 	mustWriteScriptDomainTest(t, filepath.Join(root, "src", "product.txt"), "retained implementation source\n")
 	result := map[string]any{"task_id": "T001", "status": "success", "summary": "current implementation", "cognition_delta": workerDeltaFixture("T001", "accepted implementation", []string{"src/product.txt"}), "validation_results": []any{map[string]any{"command": "required check", "status": "passed"}}, "blockers": []any{}}
@@ -219,6 +223,9 @@ func TestR3ImplementActualTerminalNativeValidationAndAcceptedVersion(t *testing.
 	assertTaskRuntimeCommandOK(t, []string{"implement", "task-accept", "--feature-dir", scope, "--task-id", "T001", "--format", "json"})
 	work := os.Getenv("SPECIFY_WORK_ID")
 	binding := r3Begin(t, root, scope, "implement", work, nil, nil)
+	if binding.Source["src/product.txt"] == "" || binding.Dependencies["deps/nested/input.txt"] == "" {
+		t.Fatalf("bounded scope omitted source or read dependency bytes: source=%v dependencies=%v", binding.Source, binding.Dependencies)
+	}
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	if _, err := sealCloseoutBinding(root, binding.Workflow, scope, closeoutBindingInput{BindingID: binding.ID, Validation: []closeoutBindingObservation{{Command: "old convergence", Result: "passed", StartedAt: now, FinishedAt: now}}}); err == nil {
 		t.Fatal("old/unbound native convergence became strong")
@@ -264,6 +271,14 @@ func TestR3ImplementActualTerminalNativeValidationAndAcceptedVersion(t *testing.
 	if err := r3Check(root, binding); err != nil {
 		t.Fatalf("handoff weakened source proof: %v", err)
 	}
+	mustWriteScriptDomainTest(t, dependency, "modified input\n")
+	if err := r3Check(root, binding); err == nil {
+		t.Fatal("nested read dependency drift retained strong Implement binding")
+	}
+	mustWriteScriptDomainTest(t, dependency, "original input\n")
+	if err := r3Check(root, binding); err != nil {
+		t.Fatalf("restoring exact nested dependency bytes failed: %v", err)
+	}
 	out.Reset()
 	if code := runImplement([]string{"result-merge", "--feature-dir", scope, "--task-id", "T001", "--result-json", marshalJSONForCLI(t, result)}, &out); code == 0 {
 		t.Fatal("current accepted result was replaced without a native new attempt")
@@ -276,6 +291,53 @@ func TestR3ImplementActualTerminalNativeValidationAndAcceptedVersion(t *testing.
 	writeImplementJSONFile(t, filepath.Join(feature, "worker-results", "T001.json"), result)
 	if err := r3Check(root, binding); err == nil {
 		t.Fatal("old Implement acceptance accepted a new submission")
+	}
+}
+
+func TestIssue174ImplementRequiredProducerSubtrees(t *testing.T) {
+	root := t.TempDir()
+	scope := ".specify/features/001-scope"
+	index := filepath.Join(root, filepath.FromSlash(scope), "task-index.json")
+	producer := map[string]any{"id": "T001", "read_scope": []string{"inputs/**"}, "expected_write_scope": []string{"generated/**"}}
+	consumer := map[string]any{"id": "T002", "read_scope": []string{"config/*", "routes/[id]"}, "expected_write_scope": []string{"out/**"}, "dependencies": []string{"T001"}}
+	writeIndex := func() {
+		writeTaskRuntimeFixture(t, index, map[string]any{"tasks": []any{producer, consumer}})
+	}
+	writeIndex()
+	for _, ref := range []string{"inputs/nested/a.txt", "generated/nested/b.txt", "config/nested/c.txt", "out/nested/d.txt", "routes/[id]/page.tsx", "routes/i/page.tsx"} {
+		mustWriteScriptDomainTest(t, filepath.Join(root, filepath.FromSlash(ref)), "initial bytes\n")
+	}
+	selected, refs, err := closeoutBindingRequiredOwnerRefs(root, "sp-implement", scope, "T002")
+	if err != nil || len(selected) != 2 || !equalCloseoutPaths(refs, []string{"config", "generated", "inputs", "routes/[id]"}) {
+		t.Fatalf("selected task required owners: selected=%v refs=%v err=%v", selected, refs, err)
+	}
+	before, err := closeoutBindingSnapshot(root, refs)
+	if err != nil || before["inputs/nested/a.txt"] == "" || before["generated/nested/b.txt"] == "" || before["config/nested/c.txt"] == "" || before["routes/[id]/page.tsx"] == "" || before["routes/i/page.tsx"] != "" || before["out/nested/d.txt"] != "" {
+		t.Fatalf("required owner source snapshot incomplete: %v err=%v", before, err)
+	}
+	mustWriteScriptDomainTest(t, filepath.Join(root, "generated", "nested", "b.txt"), "changed bytes\n")
+	after, err := closeoutBindingSnapshot(root, refs)
+	if err != nil || after["generated/nested/b.txt"] == before["generated/nested/b.txt"] {
+		t.Fatalf("nested producer output drift omitted: %v err=%v", after, err)
+	}
+	_, joined, err := closeoutBindingRequiredOwnerRefs(root, "sp-implement", scope, "")
+	if err != nil || !equalCloseoutPaths(joined, []string{"config", "generated", "inputs", "out", "routes/[id]"}) {
+		t.Fatalf("joined task subtree refs: %v err=%v", joined, err)
+	}
+	for _, invalid := range []string{"inputs/**/nested", "inputs/*_test.go", "inputs/**/**", "../**", "/**"} {
+		producer["read_scope"] = []string{invalid}
+		writeIndex()
+		if _, _, err := closeoutBindingRequiredOwnerRefs(root, "sp-implement", scope, "T002"); err == nil {
+			t.Fatalf("accepted invalid subtree declaration %q", invalid)
+		}
+	}
+	producer["read_scope"] = []string{"inputs/**"}
+	for _, invalid := range []string{"generated/**/nested", "generated/*_test.go", "generated/?", "generated/[abc].go"} {
+		producer["expected_write_scope"] = []string{invalid}
+		writeIndex()
+		if _, _, err := closeoutBindingRequiredOwnerRefs(root, "sp-implement", scope, "T002"); err == nil {
+			t.Fatalf("accepted invalid native expected_write_scope declaration %q", invalid)
+		}
 	}
 }
 

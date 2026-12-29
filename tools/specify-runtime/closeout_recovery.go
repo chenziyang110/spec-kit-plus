@@ -410,6 +410,9 @@ func runCognitionCloseoutInspectCLI(args []string, stdout io.Writer) int {
 		return writeEnvelope(stdout, env)
 	}
 	prepared, inputErr := prepareCloseoutInput(paths, intent.Workflow, intent.PayloadJSON, intent.DeltaSessionID, intent.VerificationOverride, intent.CommitRange)
+	if inputErr == nil && len(prepared.Missing) == 0 && committed == "" {
+		inputErr = update.ValidateCloseoutPathChanges(paths, closeoutIntentUpdateInput(intent))
+	}
 	if inputErr == nil && len(prepared.Missing) == 0 {
 		data["recommended_next_action"] = "replay_closeout_intent"
 		data["replay_argv"] = closeoutRecoveryArgv(paths, "replay", id, intent.InputDigest)
@@ -571,6 +574,13 @@ func runCognitionCloseoutRepairCLIWithInput(args []string, stdin io.Reader, stdo
 		}
 		if prepared.DeltaDigest != original.DeltaDigest {
 			return fmt.Errorf("delta session changed during verification repair")
+		}
+		// A newly journaled verification repair must not replace a poisoned
+		// original with a successor that still has contradictory path input.
+		if committed == "" {
+			if err := update.ValidateCloseoutPathChanges(paths, closeoutIntentUpdateInput(replacement)); err != nil {
+				return fmt.Errorf("replacement path preflight: %w", err)
+			}
 		}
 		record = closeoutRepairRecord{Original: original, Replacement: replacement}
 		if committed != "" {

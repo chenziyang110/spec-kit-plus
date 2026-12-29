@@ -190,6 +190,19 @@ within the current Implement Work, complete verification denominator, validation
 ledger, and acceptance gates. Do not implicitly invoke DO, create another
 Work/DoSession, or substitute method history for fresh evidence.
 
+For terminal Implement proof after the item Activities complete, use one joined
+Work, not a task packet's Work ID. Reuse an active exact `implement:<feature-id>`
+Work if it owns the join; otherwise register it with `work begin --task-ref
+implement:<feature-id> --summary <join-summary> --agent-id <id> --adapter-id <id>`.
+Use the returned Work ID and fence with `work claim --current-work-id <id>
+--current-work-fence <fence> --task-ref implement:<feature-id> --write-scope-json
+<exact-path-array>` for the accepted product boundary and necessary feature
+artifacts. Preserve all existing Work conflicts; finish accepted item Activities
+through their normal owner before acquiring their scope. Use the joined
+`SPECIFY_WORK_ID` / `SPECIFY_WORK_FENCE` for binding begin, convergence, seal,
+apply and terminal handoff. Do not re-run accepted tasks or create a Git commit
+just to close out an unborn branch. The binding must have an empty `item_id`.
+
 After accepted source-changing joins, first call
 `{{specify-subcmd:specify-runtime cognition closeout-plan --workflow sp-implement --scope-dir <feature-dir> --scope-mode explicit --intent implement --format json}}`
 with explicit workflow-owned paths, then use its inputs to begin the native work/source binding from

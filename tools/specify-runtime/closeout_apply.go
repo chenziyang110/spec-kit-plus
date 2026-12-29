@@ -204,6 +204,7 @@ func runCognitionCloseoutApplyCLIWithInput(args []string, stdin io.Reader, stdou
 		replayedIntents  []string
 		completedReceipt *mutationCognitionReceipt
 		completedStatus  rt.Status
+		greenfieldResult map[string]any
 	)
 	replayedIntents = []string{}
 	lockedErr := update.WithLockedRuntime(paths, func(runtime *update.LockedRuntime) error {
@@ -216,7 +217,52 @@ func runCognitionCloseoutApplyCLIWithInput(args []string, stdin io.Reader, stdou
 		if err := reconcileCloseoutRepairsLocked(paths); err != nil {
 			return err
 		}
-		intent, intentRef, resumed, err = ensureCloseoutIntentWithRegistration(paths, workflow, relScope, reason, payloadJSON, deltaSession, input.CommitRange, changedPaths, doBinding, strongBinding, registrationJSON, prepared.DeltaDigest)
+		input.ExpectedDeltaDigest = prepared.DeltaDigest
+		greenfieldResult, err = closeoutGreenfieldImplementLocked(runtime, paths, absScope, relScope, input, changedPaths, strongBinding, registrationJSON)
+		if err != nil || greenfieldResult != nil {
+			return err
+		}
+		intent, intentRef, resumed, err = ensureCloseoutIntentWithAdmission(paths, workflow, relScope, reason, payloadJSON, deltaSession, input.CommitRange, changedPaths, doBinding, strongBinding, registrationJSON, func(candidate closeoutIntent) error {
+			// A path-only add/modify can reconcile against whatever coverage
+			// the preceding queue establishes. Strict endpoint/node constraints
+			// cannot: settle overlapping older ownership before publishing this
+			// new intent, then check it against the resulting active graph.
+			candidateInput := closeoutIntentUpdateInput(candidate)
+			stablePaths, preflightErr := update.PreflightCloseoutPathChanges(paths, candidateInput)
+			if len(stablePaths) == 0 {
+				return preflightErr
+			}
+			pending, err := listCloseoutIntents(paths)
+			if err != nil {
+				return err
+			}
+			strict := closeoutPathSet(stablePaths)
+			overlap := false
+			for _, prior := range pending {
+				for _, path := range prior.ChangedPaths {
+					overlap = overlap || strict[path]
+				}
+			}
+			if !overlap {
+				return preflightErr
+			}
+			for _, prior := range pending {
+				updateID, err := replayStoredCloseoutIntentLocked(runtime, paths, prior, doBinding)
+				if err != nil {
+					return &closeoutReplayError{IntentID: prior.ID, Err: err}
+				}
+				replayedIntents = append(replayedIntents, updateID)
+			}
+			if err := requireCloseoutIntentCurrentBinding(paths, candidate); err != nil {
+				return err
+			}
+			if doBinding != nil {
+				if err := doCheckCognitionBinding(paths.Root, candidate.Scope, doBinding); err != nil {
+					return err
+				}
+			}
+			return update.ValidateCloseoutPathChanges(paths, candidateInput)
+		}, prepared.DeltaDigest)
 		if err != nil {
 			return err
 		}
@@ -393,10 +439,17 @@ func runCognitionCloseoutApplyCLIWithInput(args []string, stdin io.Reader, stdou
 	})
 
 	if lockedErr != nil {
+		if greenfieldResult != nil {
+			env := NewEnvelope("blocked", "greenfield rebuild debt recorded; joined source receipt not complete")
+			env.Data = greenfieldResult
+			env.Data["error"] = lockedErr.Error()
+			env.Blockers = []any{lockedErr.Error()}
+			return writeEnvelope(stdout, env)
+		}
 		var replayErr *closeoutReplayError
 		if errors.As(lockedErr, &replayErr) {
 			env := NewEnvelope("blocked", "an older closeout intent requires exact recovery")
-			env.Data = map[string]any{"closeout_status": "intent_recovery_blocked", "workflow": workflow, "scope": relScope, "intent_id": intent.ID, "intent_ref": intentRef, "blocked_intent_id": replayErr.IntentID, "error": replayErr.Error(), "recommended_next_action": "inspect_closeout_intent", "recovery_argv": closeoutRecoveryArgv(paths, "inspect", replayErr.IntentID, "")}
+			env.Data = map[string]any{"closeout_status": "intent_recovery_blocked", "workflow": workflow, "scope": relScope, "intent_id": intent.ID, "intent_ref": intentRef, "current_intent_admitted": intent.ID != "", "replayed_intents": replayedIntents, "blocked_intent_id": replayErr.IntentID, "error": replayErr.Error(), "recommended_next_action": "inspect_closeout_intent", "recovery_argv": closeoutRecoveryArgv(paths, "inspect", replayErr.IntentID, "")}
 			return writeEnvelope(stdout, env)
 		}
 		var pendingErr *closeoutIntentPendingError
@@ -435,7 +488,7 @@ func runCognitionCloseoutApplyCLIWithInput(args []string, stdin io.Reader, stdou
 		}
 		env := NewEnvelope("blocked", "project cognition closeout update failed")
 		if intent.ID == "" {
-			return closeoutApplyInputRejected(stdout, workflow, relScope, lockedErr)
+			return closeoutApplyInputRejected(stdout, workflow, relScope, lockedErr, replayedIntents...)
 		}
 		env.Data = map[string]any{
 			"closeout_status":         "update_failed",
@@ -450,6 +503,11 @@ func runCognitionCloseoutApplyCLIWithInput(args []string, stdin io.Reader, stdou
 		return writeEnvelope(stdout, env)
 	}
 
+	if greenfieldResult != nil {
+		env := NewEnvelope("ok", "verified Implement scope recorded; first full cognition baseline still required")
+		env.Data = greenfieldResult
+		return writeEnvelope(stdout, env)
+	}
 	if completedReceipt != nil {
 		partialReasons, globalDebtReasons, scopePartialReasons := update.CloseoutReplayReasons(completedStatus)
 		env := NewEnvelope("ok", "project cognition closeout was already recorded and remains current")
@@ -543,16 +601,7 @@ func replayStoredCloseoutIntentLocked(runtime *update.LockedRuntime, paths rt.Pa
 	if err != nil {
 		return "", err
 	}
-	input := update.UpdateInput{
-		Workflow:             intent.Workflow,
-		Reason:               intent.Reason,
-		PayloadJSON:          intent.PayloadJSON,
-		DeltaSessionID:       intent.DeltaSessionID,
-		CommitRange:          intent.CommitRange,
-		CloseoutIntentID:     intent.ID,
-		ExpectedDeltaDigest:  intent.DeltaDigest,
-		VerificationOverride: intent.VerificationOverride,
-	}
+	input := closeoutIntentUpdateInput(intent)
 	payload, err := runtime.RunUpdate(input)
 	if err != nil {
 		return "", err
@@ -826,7 +875,7 @@ func closeoutApplyInputPaths(paths rt.Paths, payloadJSON string, deltaSession st
 	return normalizedCloseoutPaths(values), nil
 }
 
-func closeoutApplyInputRejected(stdout io.Writer, workflow string, scope string, err error) int {
+func closeoutApplyInputRejected(stdout io.Writer, workflow string, scope string, err error, replayedIntents ...string) int {
 	env := NewEnvelope("blocked", "project cognition closeout input rejected before mutation")
 	env.Data = map[string]any{
 		"closeout_status":         "input_rejected",
@@ -835,6 +884,11 @@ func closeoutApplyInputRejected(stdout io.Writer, workflow string, scope string,
 		"error":                   err.Error(),
 		"mutation_performed":      false,
 		"recommended_next_action": "provide_bounded_closeout_input",
+	}
+	if len(replayedIntents) > 0 {
+		// The rejected current input did not mutate the graph, but already
+		// durable predecessor updates may have been recovered before admission.
+		env.Data["prior_intents_replayed"] = replayedIntents
 	}
 	env.Blockers = []any{map[string]any{
 		"category": "invalid_or_oversized_closeout_input",

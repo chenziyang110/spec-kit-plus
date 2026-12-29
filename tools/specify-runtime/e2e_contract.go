@@ -23,11 +23,11 @@ func e2eRequiresActiveRun(action string) bool {
 }
 
 func e2eCapabilityIDs() []string {
-	ids := make([]string, 0, len(e2eActions)+1)
+	ids := make([]string, 0, len(e2eActions)+2)
 	for _, action := range e2eActions {
 		ids = append(ids, "e2e."+action)
 	}
-	return append(ids, "e2e.compact")
+	return append(ids, "e2e.compact", e2eDesktopGUICapability)
 }
 
 // The registry supplies canonical project-relative paths. E2E state and all
@@ -49,6 +49,14 @@ func e2eFilePathKey(value string) string {
 }
 
 func e2eCapabilityDescriptor(id string) (map[string]any, bool) {
+	if id == e2eDesktopGUICapability {
+		return map[string]any{
+			"id": id, "summary": "Desktop GUI readiness and execution evidence gate",
+			"usage":          "specify-runtime e2e init / task-submit / status / close",
+			"side_effect":    "evidence-contract",
+			"input_contract": "Set scope.surface=desktop_gui for desktop GUI operations; canonical desktop targets are also protected regardless of surface. Each desktop Stage 3 passed worker check requires an actual process ID, executable, native window ID, permitted driver and before_screenshot_ref backed by a valid PNG in evidence_refs. Stage 4 passed rows additionally require a separate after_screenshot_ref PNG, actual action/target/observed records and independent non-image readback_refs in the same evidence_refs. Missing proof must remain blocked/failed, never pass. Old passing reports lacking the proof are invalidated on recheck with recoverable evidence-gap diagnostics; immutable history remains. The runtime verifies declared structure and bound bytes, not OS/tool identity, authentic desktop execution or oracle truth. Independent review remains mandatory.",
+		}, true
+	}
 	if id == "e2e.compact" {
 		return map[string]any{
 			"id": id, "summary": "Explicit paginated E2E state views and exact task resume reads",
@@ -77,7 +85,7 @@ func e2eCapabilityDescriptor(id string) (map[string]any, bool) {
 	case "init":
 		usage += " --leader-id <id> --input-json <object|@path|->"
 		inputSchema = "e2e-plan-input"
-		contract += " Freeze every requested target/operation and all seven stage task placeholders; future output files need not exist. Scope, task IDs and acceptance criteria cannot be silently removed."
+		contract += " Freeze every requested target/operation and all seven stage task placeholders; future output files need not exist. Scope, task IDs and acceptance criteria cannot be silently removed. Declare desktop GUI targets with scope.surface=desktop_gui (canonical desktop target names remain protected even without this field)."
 	case "status":
 		sideEffect = "read-only"
 		contract += " Revalidate snapshot, source, output and evidence byte bindings; return the full denominator, unresolved tasks and stale descendants. Status does not mutate stale state. Fresh blocked/reported closeouts return an evidence-backed reopen action for the earliest unresolved or nonpassing stage; passing closeouts have no ordinary next action."
@@ -95,7 +103,7 @@ func e2eCapabilityDescriptor(id string) (map[string]any, bool) {
 	case "task-submit":
 		usage += " --task-id <id> --worker-id <id> --result-json <object|@path|->"
 		inputSchema = "e2e-task-result"
-		contract += " Embed normalized WorkerTaskResult and its pre-normalization input in an immutable runtime snapshot. Account for every assigned scope/acceptance pair with expected/actual outcomes and archived original evidence/output bytes. A passing outcome rejects any failed/skipped/malformed reported validation, conflicting aliases, or nonzero runner exit code. Submission is not acceptance."
+		contract += " Embed normalized WorkerTaskResult and its pre-normalization input in an immutable runtime snapshot. Account for every assigned scope/acceptance pair with expected/actual outcomes and archived original evidence/output bytes. A passing outcome rejects any failed/skipped/malformed reported validation, conflicting aliases, or nonzero runner exit code. Desktop GUI Stage 3/4 passed rows additionally require the desktop_gui evidence contract; use e2e.desktop-gui-evidence.v1 for details. Submission is not acceptance."
 	case "review-start":
 		usage += " --task-id <id> --validator-id <id>"
 		contract += " Bind an independently recorded reviewer to the exact submission, original task and complete acceptance rows; return a review packet and semantic result template."
@@ -128,7 +136,7 @@ func e2ePayloadSchema(id string) (map[string]any, string, bool) {
 	object := func(required []string, properties map[string]any) map[string]any {
 		return map[string]any{"type": "object", "additionalProperties": false, "required": required, "properties": properties}
 	}
-	scope := object([]string{"id", "target", "operation"}, map[string]any{"id": text, "target": text, "operation": text})
+	scope := object([]string{"id", "target", "operation"}, map[string]any{"id": text, "target": text, "operation": text, "surface": map[string]any{"enum": []string{"desktop_gui", "other"}, "description": "Set desktop_gui for every GUI operation through a native desktop window; canonical desktop target names also require this gate."}})
 	acceptance := object([]string{"id", "criterion"}, map[string]any{"id": text, "criterion": text})
 	dependency := object([]string{"task_id", "require"}, map[string]any{"task_id": text, "require": map[string]any{"enum": []string{"accepted", "passed"}}})
 	task := object([]string{"id", "stage", "scope_ids", "acceptance", "inputs", "outputs"}, map[string]any{
@@ -163,6 +171,14 @@ func e2ePayloadSchema(id string) (map[string]any, string, bool) {
 			properties["method"] = map[string]any{"enum": []string{"inspected", "replayed"}}
 			required = append(required, "method")
 			properties["status"] = map[string]any{"enum": []string{"passed", "failed"}}
+		} else {
+			desktop := object([]string{"driver", "executable", "process_id", "window_id", "before_screenshot_ref"}, map[string]any{
+				"driver": map[string]any{"enum": e2eDesktopGUIDrivers}, "executable": text, "process_id": map[string]any{"type": "integer", "minimum": 1}, "window_id": text,
+				"before_screenshot_ref": text, "after_screenshot_ref": text, "readback_refs": texts(1),
+				"actions": map[string]any{"type": "array", "minItems": 1, "items": object([]string{"action", "target", "observed"}, map[string]any{"action": text, "target": text, "observed": text})},
+			})
+			desktop["description"] = "Required for desktop GUI Stage 3 and 4 passed worker checks. Stage 4 also requires after_screenshot_ref, actions and readback_refs. Bind raw refs in the row's evidence_refs. For unavailable evidence, omit desktop_gui and report nonpassing."
+			properties["desktop_gui"] = desktop
 		}
 		checks := map[string]any{"type": "array", "minItems": 1, "items": object(required, properties)}
 		if id == "e2e-task-result" {

@@ -9,7 +9,7 @@ still greenfield/empty is invalid; record `no_op` or `mark-dirty` with reason,
 then attempt a real update on the next mutation.
 
 Before mutation closeout, require
-`{{specify-subcmd:specify-runtime api ensure --capabilities cognition.closeout.recovery.v1,cognition.worker-delta.v1,cognition.closeout.binding.v1,cognition.scoped-registration.v1 --format json}}`.
+`{{specify-subcmd:specify-runtime api ensure --capabilities cognition.closeout.recovery.v1,cognition.closeout.path-recovery.v1,cognition.worker-delta.v1,cognition.closeout.binding.v1,cognition.scoped-registration.v1 --format json}}`.
 A missing capability requires runtime repair or upgrade before closeout.
 For non-Do source changes, after accepted joins call the planner before beginning
 a binding or running the existing final verification. Do calls the planner at
@@ -83,7 +83,15 @@ does not establish those facts or semantic completion. Never replace a whole
 generation with a partial package, invent registration identity/integrity fields,
 or enter a full map workflow merely to add a local fact.
 
-For new or changed semantic facts, use the shared apply registration draft.
+A consistent `greenfield_empty` baseline gaining its first code needs a full
+baseline, not sparse scoped registration. Only the verified joined Implement
+rebuild-debt closeout below can finish source delivery without graph registration;
+carry the unresolved semantic coverage into the first full baseline. If scoped
+registration is explicitly required for this task or a draft was already prepared,
+do not drop it to use the debt path: build the full baseline first and retry the
+bound closeout. Do not relabel missing semantic registration as graph readiness.
+
+For other new or changed semantic facts, use the shared apply registration draft.
 In inline mode, add `scoped_registration` to the completed planner payload and
 send that same payload to `apply_argv` stdin. In delta mode, first append the
 required closeout evidence, then send only the registration draft to the returned
@@ -126,6 +134,11 @@ every remaining argv token exactly; command strings marked display-only are not
 executable instructions. If the update cannot complete, leave freshness
 truthful and report the recovery action.
 
+An explicitly adoptable add/modify can provisionally adopt missing live-path
+coverage (including Git-tracked modifications) or refresh existing coverage.
+Keep the planner operation; delete/rename and explicit node ownership require
+valid endpoints. No need to rewrite a durable intent to repair missing coverage.
+
 For delta mode, every passing verification argument must use the structured
 planner shape `{"command":"<agent-owned verification command>","result":"passed","artifact":"<optional evidence artifact>"}`;
 never pass freeform command-result strings or result aliases. Legacy or
@@ -147,11 +160,23 @@ freshness. Missing `verification[result=passed]` returns
 `closeout_status=needs_agent_input` before update mutation. For a scope-level
 `partial_refresh`, `needs_rebuild`, `blocked`, or legacy `recorded`, runtime must
 not run `complete-refresh`; preserve the truthful state and recovery action.
+For first code on a consistent `greenfield_empty` baseline, shared apply may
+record `closeout_state=mark-dirty`, `allowed_close=true` and explicit
+`graph_debt.cause_code=greenfield_baseline_has_project_code` only for the sealed
+joined Implement Work with accepted tasks and current passing convergence.
+Finish the verified Implement handoff and disclose the separate first full
+baseline rebuild. Do not claim graph freshness, create a sparse graph, use a
+standalone receipt, or replace any durable intent. Scoped graph registration
+still requires a full baseline. Explicit planning works on an unborn Git
+branch; never create a commit merely to satisfy closeout.
 A failed, stale, blocked, or non-`query_ready` validation also must not run
 `complete-refresh`. In every non-eligible branch, runtime must not run
 `complete-refresh`.
 
-Shared apply persists a mutation intent before recovery and holds the same update lock
+Shared apply checks typed path changes before persisting a new
+mutation intent; `input_rejected` cannot enqueue that input. Overlapping older intents
+may be replayed before admission when exact coverage is required; their
+updates are reported separately. The same update lock is held
 across older-intent drain, status repair, one direct predecessor,
 the current update, validation, bound finalization, and the scope receipt.
 Reruns are idempotent and another closeout drains older intents first. It never
@@ -159,6 +184,11 @@ cross-binds updates, must not scan older unrelated history, or finalize failed o
 non-`query_ready` validation; the compact result remains
 `predecessor_recovery`, and an unfinished predecessor remains
 `pending_finalization`.
+
+`cognition status` and `cognition doctor` report `closeout_queue` separately
+from graph freshness; inspect its exact head through `inspect_argv`, even on a
+query-ready graph. Replay an old adoptable coverage gap using its original
+digest instead of editing intent JSON or rebuilding a usable baseline.
 
 Blocked predecessor recovery writes non-closeable
 `predecessor_recovery_blocked` with exact paths and keeps the intent, so current mutation accounting remains durable. Keep the
