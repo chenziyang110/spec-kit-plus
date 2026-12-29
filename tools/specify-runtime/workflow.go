@@ -41,18 +41,19 @@ type WorkflowService struct {
 }
 
 type workflowMutationReceipt struct {
-	Version                int    `json:"version"`
-	Owner                  string `json:"owner"`
-	FeatureRef             string `json:"feature_ref"`
-	WorkflowRef            string `json:"workflow_ref"`
-	Operation              string `json:"operation"`
-	PreviousRevision       int    `json:"previous_revision"`
-	Revision               int    `json:"revision"`
-	PreviousWorkflowSHA256 string `json:"previous_workflow_sha256"`
-	WorkflowSHA256         string `json:"workflow_sha256"`
-	Stage                  string `json:"stage"`
-	Status                 string `json:"status"`
-	MutationSHA256         string `json:"mutation_sha256"`
+	Version                int                   `json:"version"`
+	Owner                  string                `json:"owner"`
+	FeatureRef             string                `json:"feature_ref"`
+	WorkflowRef            string                `json:"workflow_ref"`
+	Operation              string                `json:"operation"`
+	PreviousRevision       int                   `json:"previous_revision"`
+	Revision               int                   `json:"revision"`
+	PreviousWorkflowSHA256 string                `json:"previous_workflow_sha256"`
+	WorkflowSHA256         string                `json:"workflow_sha256"`
+	Stage                  string                `json:"stage"`
+	Status                 string                `json:"status"`
+	MutationSHA256         string                `json:"mutation_sha256"`
+	ReviewHandoff          *reviewHandoffBinding `json:"review_handoff,omitempty"`
 }
 
 var workflowMutationOperations = map[string]bool{
@@ -1057,11 +1058,11 @@ func (service *WorkflowService) writeState(feature workflowFeature, state workfl
 	}
 	stateBytes := append(raw, '\n')
 	previousBytes, previousErr := os.ReadFile(path)
+	var previous workflowState
 	previousRevision := 0
 	previousSHA256 := ""
 	statePrecondition := fileTransactionPrecondition{Path: path, MustNotExist: true}
 	if previousErr == nil {
-		var previous workflowState
 		if err := json.Unmarshal(previousBytes, &previous); err != nil {
 			return fmt.Errorf("decode previous workflow state before mutation: %w", err)
 		}
@@ -1091,6 +1092,7 @@ func (service *WorkflowService) writeState(feature workflowFeature, state workfl
 		PreviousWorkflowSHA256: previousSHA256, WorkflowSHA256: fileContentSHA256(stateBytes),
 		Stage: state.Stage, Status: state.Status,
 	}
+	receipt.ReviewHandoff = reviewHandoffForMutation(service.projectRoot, feature, previous, receipt)
 	receipt.MutationSHA256 = workflowMutationReceiptDigest(receipt)
 	receiptBytes, err := json.MarshalIndent(receipt, "", "  ")
 	if err != nil {
@@ -1135,7 +1137,7 @@ func readWorkflowMutationReceipt(projectRoot, featureRef string) (workflowMutati
 		return receipt, nil, receiptRef, err
 	}
 	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &fields); err != nil || len(fields) != 12 {
+	if err := json.Unmarshal(raw, &fields); err != nil || (len(fields) != 12 && len(fields) != 13) {
 		return receipt, nil, receiptRef, fmt.Errorf("workflow mutation receipt fields are invalid")
 	}
 	decoder := json.NewDecoder(bytes.NewReader(raw))
@@ -1146,7 +1148,8 @@ func readWorkflowMutationReceipt(projectRoot, featureRef string) (workflowMutati
 	if err := ensureJSONEOF(decoder); err != nil {
 		return receipt, nil, receiptRef, err
 	}
-	if receipt.Version != 1 || receipt.Owner != "specify-runtime workflow" || !workflowMutationOperations[receipt.Operation] ||
+	if (len(fields) == 13) != (receipt.ReviewHandoff != nil) || !validReviewHandoffBinding(receipt) ||
+		receipt.Version != 1 || receipt.Owner != "specify-runtime workflow" || !workflowMutationOperations[receipt.Operation] ||
 		receipt.FeatureRef != filepath.ToSlash(strings.Trim(strings.TrimSpace(featureRef), "/")) ||
 		receipt.WorkflowRef != receipt.FeatureRef+"/workflow.json" || receipt.Revision < 1 ||
 		receipt.PreviousRevision != receipt.Revision-1 || !validWorkflowStage(receipt.Stage) ||

@@ -140,6 +140,10 @@ func TestTestDesignProjectionBuildUsesPointerOnlyConsumerClosure(t *testing.T) {
 
 func TestTestDesignProjectionVerifyFailsClosedOnEveryBoundInputTamper(t *testing.T) {
 	fixture := setupValidatedTestDesignProjectionFixture(t, "feature", 2)
+	project, err := absProjectRoot(fixture.projectRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
 	publishTestDesignProjectionFixture(t, fixture)
 	basisRef := writeTestDesignProjectionBasis(t, fixture.projectRoot, ".planning/quick/260811-verify/confirmation.json", map[string]any{"schema": "quick-confirmation-v1", "confirmation_digest": "verify-basis"})
 	_, projectionRef, projectionSHA := buildTestDesignProjection(t, fixture, "quick", basisRef, "TO-001")
@@ -171,6 +175,15 @@ func TestTestDesignProjectionVerifyFailsClosedOnEveryBoundInputTamper(t *testing
 			))
 			if exit == 0 || env.Status == "ok" {
 				t.Fatalf("projection verify accepted %s tamper: exit=%d env=%#v", tc.name, exit, env)
+			}
+			if len(env.NextArgv) < 3 || env.NextArgv[2] != "status" || optionValue(env.NextArgv, "--feature-dir", "") != fixture.featureRel ||
+				optionValue(env.NextArgv, "--project-root", "") != project || env.Data["recovery_action"] != "refresh-and-reconcile" {
+				t.Fatalf("projection drift lost the owning publication: %#v", env)
+			}
+			if tc.name == "selection" {
+				if fresh, status := runTestDesignWorkflowCommand(t, env.NextArgv[1:]); status != 0 || fresh.Status != "ok" {
+					t.Fatalf("could not inspect the publication: %#v", fresh)
+				}
 			}
 			if err := os.WriteFile(tc.path, original, 0o644); err != nil {
 				t.Fatal(err)

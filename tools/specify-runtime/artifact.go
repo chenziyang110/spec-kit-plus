@@ -450,6 +450,7 @@ var registeredArtifactRoots = []string{
 	".specify/prd/",
 	".specify/prd-runs/",
 	".specify/teams/",
+	".specify/test-design/",
 	".specify/worker-results/",
 	"specs/",
 }

@@ -1947,8 +1947,8 @@ func (service testDesignService) projectionBuild(args []string) Envelope {
 	})
 }
 
-func (service testDesignService) projectionVerify(args []string) Envelope {
-	root, _, _, err := service.resolveRoot(optionValue(args, "--feature-dir", ""))
+func (service testDesignService) projectionVerify(args []string) (result Envelope) {
+	root, _, featureRef, err := service.resolveRoot(optionValue(args, "--feature-dir", ""))
 	if err != nil {
 		return testDesignFailure("usage-error", "test-design root is invalid", err)
 	}
@@ -1973,6 +1973,37 @@ func (service testDesignService) projectionVerify(args []string) Envelope {
 		return testDesignFailure("blocked", "test-design projection escapes its publication root", fmt.Errorf("projection_ref must identify a file under the selected test-design projections directory"))
 	}
 	actualSHA := testDesignDigest(projectionRaw)
+	// Only offer reads after checking containment. Never turn an observed
+	// digest into a replacement authorization or trust a stale consumer.
+	defer func() {
+		if result.Status != "blocked" {
+			return
+		}
+		result.Data["projection_ref"] = normalizedRef
+		result.Data["expected_digest"] = expectedSHA
+		result.Data["actual_digest"] = actualSHA
+		code := "stale-projection"
+		if actualSHA != expectedSHA {
+			code = "digest-conflict"
+		}
+		result.Data["error_code"] = code
+		project, err := absProjectRoot(service.projectRoot)
+		if err != nil {
+			return
+		}
+		var show []string
+		if pathExists(filepath.Join(root, "test-state.json")) && pathExists(filepath.Join(root, "lane-manifest.json")) {
+			show = []string{"specify-runtime", "test-design", "status"}
+			if featureRef != "" {
+				show = append(show, "--feature-dir", featureRef)
+			}
+		} else if metadata, ok := LookupArtifactType(normalizedRef); ok && artifactTypeAllows(metadata, "show") {
+			show = []string{"specify-runtime", "artifact", "show", "--path", normalizedRef, "--view", "summary"}
+		}
+		if show != nil {
+			bindReadOnlyRefresh(&result, code, append(show, "--project-root", project, "--format", "json"))
+		}
+	}()
 	if actualSHA != expectedSHA {
 		return testDesignFailure("blocked", "test-design projection digest is stale", fmt.Errorf("expected %s but found %s", expectedSHA, actualSHA))
 	}

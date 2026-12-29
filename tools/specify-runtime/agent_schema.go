@@ -317,7 +317,7 @@ func runAPIShow(args []string, stdout io.Writer) int {
 	case "test-design.projection-verify":
 		capability["side_effect"] = "read-only"
 		capability["usage"] = "specify-runtime test-design projection-verify [--feature-dir <feature-dir>] --projection-ref <project-relative-ref> --expected-sha256 <sha256> --format json"
-		capability["input_contract"] = "fails closed on source, publication, basis, selection, or digest drift; success returns the selected consumer in next_argv so the orchestrator resumes the original path"
+		capability["input_contract"] = "fails closed on source, publication, basis, selection, or digest drift; inspect the read-only refresh and rebuild from trusted inputs, never substitute actual_digest; success returns the selected consumer in next_argv so the orchestrator resumes the original path"
 	case "artifact.scaffold":
 		capability["input_schema"] = "artifact-scaffold-input"
 		capability["side_effect"] = "creates-artifact"

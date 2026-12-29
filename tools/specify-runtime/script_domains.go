@@ -100,11 +100,11 @@ func runDiscussion(args []string, stdout io.Writer) int {
 	case "checkpoint":
 		changes, err := resolveDiscussionCheckpointInput(args, projectRoot, value)
 		if err != nil {
-			return writeEnvelope(stdout, discussionCheckpointError(slug, err))
+			return writeEnvelope(stdout, discussionCheckpointError(err))
 		}
 		encoded, err := json.Marshal(changes)
 		if err != nil {
-			return writeEnvelope(stdout, discussionCheckpointError(slug, err))
+			return writeEnvelope(stdout, discussionCheckpointError(err))
 		}
 		value = string(encoded)
 	case "validate-handoff":
@@ -157,7 +157,7 @@ func runDiscussion(args []string, stdout io.Writer) int {
 		if pathValue, ok := data["consumer_handoff_path"].(string); ok {
 			env.ShowArgv = []string{"specify-runtime", "artifact", "show", "--path", pathValue, "--view", "summary", "--format", "json"}
 		}
-		return writeEnvelope(stdout, env)
+		return writeProjectOwnedEnvelope(stdout, env, projectRoot, "artifact")
 	case "confirm-handoff":
 		value = optionValue(args, "--digest", value)
 	case "mark-consumed":
@@ -172,7 +172,7 @@ func runDiscussion(args []string, stdout io.Writer) int {
 	env, err := service.run(mode, slug, value, includeAll)
 	if err != nil {
 		if mode == "checkpoint" {
-			return writeEnvelope(stdout, discussionCheckpointError(slug, err))
+			return writeEnvelope(stdout, discussionCheckpointError(err))
 		}
 		return writeEnvelope(stdout, scriptDomainError("discussion", err))
 	}
@@ -395,7 +395,7 @@ func scriptDomainError(domain string, err error) Envelope {
 	return env
 }
 
-func discussionCheckpointError(slug string, err error) Envelope {
+func discussionCheckpointError(err error) Envelope {
 	env := scriptDomainError("discussion", err)
 	env.Data["checkpoint_saved"] = false
 	env.Data["pending_progress"] = "retain-in-memory"
@@ -407,30 +407,13 @@ func discussionCheckpointError(slug string, err error) Envelope {
 		return env
 	}
 
-	if discussionCheckpointNeedsResolveRetry(err) {
+	if env.Data["error_code"] == "digest-conflict" && len(env.NextArgv) > 2 && env.NextArgv[2] == "resolve" {
 		env.Data["recovery_kind"] = "resolve-session-and-retry"
-		env.NextArgv = []string{
-			"specify-runtime", "discussion", "resolve", "--intent", "continue",
-		}
-		if strings.TrimSpace(slug) != "" {
-			env.NextArgv = append(env.NextArgv, "--slug", slug)
-		}
-		env.NextArgv = append(env.NextArgv, "--format", "json")
 		return env
 	}
 
 	env.Data["recovery_kind"] = "report-blocker"
 	return env
-}
-
-func discussionCheckpointNeedsResolveRetry(err error) bool {
-	if err == nil {
-		return false
-	}
-	text := strings.ToLower(err.Error())
-	return strings.Contains(text, "discussion focus binding is stale") ||
-		strings.Contains(text, "state_sha256") ||
-		strings.Contains(text, "--expected-state-sha256 from discussion resolve or resume")
 }
 
 func positionalArg(args []string, index int, fallback string) string {
@@ -1676,15 +1659,21 @@ func (service discussionService) focusBinding(workspace string, state map[string
 	}, nil
 }
 
-func (service discussionService) requireExpectedStateSHA(workspace string) error {
+func (service discussionService) requireExpectedStateSHA(workspace, slug string, state map[string]any, archived bool) error {
 	current, err := discussionStateSHA256(workspace)
 	if err != nil {
 		return err
 	}
+	refresh := func(message string) error {
+		if archived || !discussionIncompleteStatuses[stringValue(state["status"])] {
+			return staleDigest(service.projectRoot, message, current, "discussion", "status", slug)
+		}
+		return staleDigest(service.projectRoot, message, current, "discussion", "resolve", "--intent", "continue", "--slug", slug)
+	}
 	expected := strings.TrimSpace(service.expectedStateSHA256)
 	if expected != "" {
 		if expected != current {
-			return fmt.Errorf("discussion focus binding is stale or belongs to a different discussion: expected state_sha256 %s, current %s", expected, current)
+			return refresh("discussion focus binding is stale or belongs to a different discussion; resolve the current state_sha256 before retrying")
 		}
 		return nil
 	}
@@ -1699,7 +1688,7 @@ func (service discussionService) requireExpectedStateSHA(workspace string) error
 		}
 	}
 	if incomplete > 1 {
-		return fmt.Errorf("multiple incomplete discussions require --expected-state-sha256 from discussion resolve or resume")
+		return refresh("multiple incomplete discussions require --expected-state-sha256 from discussion resolve or resume")
 	}
 	return nil
 }
@@ -1984,7 +1973,7 @@ func (service discussionService) checkpoint(slug string, changes map[string]any)
 	if err != nil {
 		return nil, err
 	}
-	if err := service.requireExpectedStateSHA(workspace); err != nil {
+	if err := service.requireExpectedStateSHA(workspace, slug, state, archived); err != nil {
 		return nil, err
 	}
 	if _, hasPhase := changes["lifecycle_phase"]; !hasPhase {
@@ -2110,7 +2099,7 @@ func (service discussionService) writeHandoff(slug string, input map[string]any)
 	if err != nil {
 		return nil, err
 	}
-	if err := service.requireExpectedStateSHA(workspace); err != nil {
+	if err := service.requireExpectedStateSHA(workspace, slug, state, archived); err != nil {
 		return nil, err
 	}
 	packet := mapValue(state["turn_packet"])

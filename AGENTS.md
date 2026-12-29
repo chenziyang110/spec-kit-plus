@@ -234,6 +234,16 @@ turn a proposed action into a completed one or Review approval into human Accept
   On conflicts, read current state, reuse completed work and retry only what
   remains safe and necessary. Never replay an uncertain side effect or carry
   an approval over to changed content.
+- **Optimize for the requested outcome**, not internal milestones. Take the
+  smallest supported path and expand scope or verification only when evidence
+  warrants it. On resume or model change, recover the project, scope, owner,
+  last verified checkpoint and pending effects from authoritative state, not
+  chat memory. Read only the relevant slices. Reuse applicable learning; save
+  a reusable, sanitized fix after success, never as an upfront recording gate.
+- **Test the return path**, not just the error message. A recovery command
+  must work from the caller's directory, target the intended project and
+  bring the agent back to the original task without losing evidence. Distinguish
+  partial setup, a declined optional step and verified readiness.
 - **Review changed surfaces** on success and on a relevant blocked path: can
   the agent continue or identify the blocker without guessing? Can the person
   understand the outcome and what, if anything, they must do without reading

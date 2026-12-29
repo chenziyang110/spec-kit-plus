@@ -851,6 +851,23 @@ func TestAcceptPrepareValidateCloseoutAndRouteRepair(t *testing.T) {
 	if acceptance["status"] != "draft" || int(acceptance["version"].(float64)) != humanAcceptanceStateVersion {
 		t.Fatalf("acceptance state = %#v", acceptance)
 	}
+	// Mere changed Review bytes without a CLI-routed acceptance finding cannot reset human evidence.
+	firstReviewPath := filepath.Join(featureDir, reviewStateFilename)
+	firstReviewRaw, err := os.ReadFile(firstReviewPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unroutedReview := readReviewAcceptJSON(t, firstReviewPath)
+	unroutedReview["unrouted_metadata_change"] = true
+	mustWriteReviewAcceptJSON(t, firstReviewPath, unroutedReview)
+	firstAcceptanceSHA := optionalFileSHA256(filepath.Join(featureDir, humanAcceptanceFilename))
+	out.Reset()
+	if code := runAccept([]string{"prepare", "--project-root", projectRoot, "--feature-dir", featureRel, "--format", "json"}, &out); code != 10 || optionalFileSHA256(filepath.Join(featureDir, humanAcceptanceFilename)) != firstAcceptanceSHA {
+		t.Fatalf("unrouted stale Review must not reset acceptance; exit=%d %s", code, out.String())
+	}
+	if err := os.WriteFile(firstReviewPath, firstReviewRaw, 0o644); err != nil {
+		t.Fatal(err)
+	}
 	scenario := findObjectByID(acceptance["scenarios"], "HA-S-1")
 	step := findObjectByID(scenario["steps"], "step-1")
 	confirmationID := stringField(step, "confirmation_id")
@@ -959,7 +976,9 @@ func TestAcceptPrepareValidateCloseoutAndRouteRepair(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	rejected := cloneAny(acceptance).(map[string]any)
+	// The previous acceptance includes actual old PASS evidence which must be reset
+	// when the repair returns to human acceptance, even for an unchanged snapshot.
+	rejected := cloneAny(accepted).(map[string]any)
 	rejected["status"] = "rejected"
 	rejected["findings"] = []any{map[string]any{
 		"id": "HA-1", "route": "sp-review", "status": "open", "scenario_id": "HA-S-1", "step_id": "step-1",
@@ -986,6 +1005,21 @@ func TestAcceptPrepareValidateCloseoutAndRouteRepair(t *testing.T) {
 	if invalidated["status"] != "draft" {
 		t.Fatalf("invalidated acceptance = %#v", invalidated)
 	}
+	// A blocked Review can still contain the old approved Review bytes. A retry
+	// of accept prepare must not fill proof slots into the invalidated journal data.
+	blockedOwner := NewWorkflowService(projectRoot)
+	if env := blockedOwner.Block(WorkflowBlockRequest{FeatureDir: featureRel, ExpectedRevision: 10, Category: "external-system", Owner: "external-system", Cause: "fixture environment unavailable", Evidence: []string{"environment probe failed"}, AffectedScope: []string{featureRel}, ExactNextAction: "retry the environment probe", UnblockCriteria: "environment ready"}); env.Status != "blocked" {
+		t.Fatalf("block repair Review: %#v", env)
+	}
+	pendingPath := filepath.Join(featureDir, humanAcceptanceFilename)
+	pendingSHA, pendingJournal := optionalFileSHA256(pendingPath), optionalFileSHA256(filepath.Join(featureDir, humanAcceptanceRepairJournalName))
+	out.Reset()
+	if code := runAccept([]string{"prepare", "--project-root", projectRoot, "--feature-dir", featureRel, "--format", "json"}, &out); code != 10 || optionalFileSHA256(pendingPath) != pendingSHA || optionalFileSHA256(filepath.Join(featureDir, humanAcceptanceRepairJournalName)) != pendingJournal {
+		t.Fatalf("accept prepare while repair Review blocked must not mutate journal-bound state (exit %d): %s", code, out.String())
+	}
+	if env := blockedOwner.Resolve(WorkflowResolveRequest{FeatureDir: featureRel, ExpectedRevision: 11, ResolutionEvidence: []string{"environment now ready"}}); env.Status != "ok" {
+		t.Fatalf("resolve repair Review: %#v", env)
+	}
 	handoffPath := filepath.Join(featureDir, implementationHandoffFilename)
 	originalHandoff, err := os.ReadFile(handoffPath)
 	if err != nil {
@@ -995,7 +1029,7 @@ func TestAcceptPrepareValidateCloseoutAndRouteRepair(t *testing.T) {
 	changedHandoff["post_acceptance_change"] = true
 	mustWriteReviewAcceptJSON(t, handoffPath, changedHandoff)
 	out.Reset()
-	if code := runReview([]string{"prepare", "--project-root", projectRoot, "--feature-dir", featureRel, "--expected-revision", "10", "--format", "json"}, &out); code != 10 {
+	if code := runReview([]string{"prepare", "--project-root", projectRoot, "--feature-dir", featureRel, "--expected-revision", "12", "--format", "json"}, &out); code != 10 {
 		t.Fatalf("stale acceptance repair handoff exit = %d output = %s", code, out.String())
 	}
 	if err := os.WriteFile(handoffPath, originalHandoff, 0o644); err != nil {
@@ -1003,7 +1037,7 @@ func TestAcceptPrepareValidateCloseoutAndRouteRepair(t *testing.T) {
 	}
 
 	out.Reset()
-	if code := runReview([]string{"prepare", "--project-root", projectRoot, "--feature-dir", featureRel, "--expected-revision", "10", "--format", "json"}, &out); code != 0 {
+	if code := runReview([]string{"prepare", "--project-root", projectRoot, "--feature-dir", featureRel, "--expected-revision", "12", "--format", "json"}, &out); code != 0 {
 		t.Fatalf("acceptance repair review prepare exit = %d output = %s", code, out.String())
 	}
 	repairReview := readReviewAcceptJSON(t, filepath.Join(featureDir, reviewStateFilename))
@@ -1014,6 +1048,117 @@ func TestAcceptPrepareValidateCloseoutAndRouteRepair(t *testing.T) {
 	if findings := repairReview["findings"].([]any); len(findings) != 1 || findings[0].(map[string]any)["origin_acceptance_finding_id"] != "HA-1" {
 		t.Fatalf("acceptance repair findings = %#v", findings)
 	}
+
+	// Return a genuinely fresh, approved second Review cycle after an environment-only repair.
+	// The product snapshot may remain unchanged; prior human confirmations still cannot carry over.
+	bindReadyReviewTarget(t, projectRoot, featureDir, featureRel, "RS-1")
+	repairReview = readReviewAcceptJSON(t, filepath.Join(featureDir, reviewStateFilename))
+	repairReview["status"] = "approved"
+	findObjectByID(repairReview["findings"], stringField(repairReview["findings"].([]any)[0].(map[string]any), "id"))["status"] = "fixed"
+	final := repairReview["final"].(map[string]any)
+	final["verdict"], final["coverage_verdict"], final["repair_verdict"], final["integration_verdict"], final["all_packets_joined"] = "pass", "pass", "pass", "pass", true
+	markReviewDeliveryProofPassed(repairReview)
+	mustWriteReviewAcceptJSON(t, filepath.Join(featureDir, reviewStateFilename), repairReview)
+	out.Reset()
+	if code := runReview([]string{"closeout", "--project-root", projectRoot, "--feature-dir", featureRel, "--expected-revision", "12", "--format", "json"}, &out); code != 0 {
+		t.Fatalf("fresh repair Review closeout exit=%d: %s", code, out.String())
+	}
+	// Simulate the already completed cognition gate in this workflow-state fixture,
+	// preserving the real route history. Exercise the normal Review -> Accept
+	// transition and its real semantic gate (no full cognition build in this test).
+	owner := NewWorkflowService(projectRoot)
+	wf, err := owner.resolveFeature(featureRel, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	workflowState, err := owner.readState(wf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	workflowState.Revision++
+	workflowState.Status = "completed"
+	if err := owner.writeState(wf, workflowState, "complete-stage"); err != nil {
+		t.Fatal(err)
+	}
+	writeTextFile(t, filepath.Join(featureDir, "workflow-state.md"), "# Workflow state\n\nReview completed.\n")
+	writeTextFile(t, filepath.Join(featureDir, humanAcceptanceSummaryFilename), "# Implementation summary\n\nEnvironment-only repair.\n")
+	if transitioned := owner.Transition(WorkflowTransitionRequest{FeatureDir: featureRel, To: "accept", ExpectedRevision: 13}); transitioned.Status != "ok" {
+		t.Fatalf("repair Review -> Accept transition = %#v", transitioned)
+	}
+	prepareArgs := []string{"prepare", "--project-root", projectRoot, "--feature-dir", featureRel, "--format", "json"}
+	acceptancePath := filepath.Join(featureDir, humanAcceptanceFilename)
+	invalidatedRaw, err := os.ReadFile(acceptancePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	backupPath, journalPath := filepath.Join(featureDir, humanAcceptanceRepairBackupName), filepath.Join(featureDir, humanAcceptanceRepairJournalName)
+	backupSHA, journalSHA := optionalFileSHA256(backupPath), optionalFileSHA256(journalPath)
+	backupRaw, err := os.ReadFile(backupPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	corruptBackup := readReviewAcceptJSON(t, backupPath)
+	corruptBackup["tampered"] = true
+	mustWriteReviewAcceptJSON(t, backupPath, corruptBackup)
+	invalidatedSHA := optionalFileSHA256(acceptancePath)
+	out.Reset()
+	if code := runAccept(prepareArgs, &out); code != 10 || optionalFileSHA256(acceptancePath) != invalidatedSHA || optionalFileSHA256(journalPath) != journalSHA {
+		t.Fatalf("modified repair backup must refuse without resetting acceptance (exit %d): %s", code, out.String())
+	}
+	if err := os.WriteFile(backupPath, backupRaw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	corruptState := readReviewAcceptJSON(t, acceptancePath)
+	findAcceptanceFinding(corruptState, "HA-1")["observed"] = "tampered evidence"
+	mustWriteReviewAcceptJSON(t, acceptancePath, corruptState)
+	corruptSHA := optionalFileSHA256(acceptancePath)
+	out.Reset()
+	if code := runAccept(prepareArgs, &out); code != 10 || optionalFileSHA256(acceptancePath) != corruptSHA || optionalFileSHA256(backupPath) != backupSHA || optionalFileSHA256(journalPath) != journalSHA {
+		t.Fatalf("modified invalidated acceptance must refuse without overwriting (exit %d): %s", code, out.String())
+	}
+	if err := os.WriteFile(acceptancePath, invalidatedRaw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	if code := runAccept(prepareArgs, &out); code != 0 {
+		t.Fatalf("authorized acceptance repair must prepare new Human Acceptance evidence (exit %d): %s", code, out.String())
+	}
+	resumed := readReviewAcceptJSON(t, acceptancePath)
+	newScenario := findObjectByID(resumed["scenarios"], "HA-S-1")
+	newStep := findObjectByID(newScenario["steps"], "step-1")
+	newTarget := findObjectByID(resumed["runtime_targets"], "RT-RS-1")
+	newOverall := resumed["overall"].(map[string]any)
+	newConfirmationID, newDecisionID := stringField(newStep, "confirmation_id"), stringField(newOverall, "decision_confirmation_id")
+	newSnapshot := nestedString(resumed, "source", "reviewed_snapshot_sha256")
+	if resumed["status"] != "draft" || newScenario["verdict"] != "pending" || newStep["result"] != "pending" || newStep["observed_result"] != nil || len(listValue(newStep["evidence"])) != 0 || newTarget["acceptance_status"] != "pending" || newOverall["verdict"] != "pending" || newOverall["human_decision"] != "pending" || len(listValue(newOverall["decision_evidence"])) != 0 || newConfirmationID == confirmationID || newDecisionID == decisionID || newSnapshot != snapshot {
+		t.Fatalf("fresh Review must reset all old human proof even for the same snapshot: %#v", resumed)
+	}
+	if nestedString(resumed, "source", "review_state_sha256") != optionalFileSHA256(filepath.Join(featureDir, reviewStateFilename)) || nestedString(resumed, "repair_resume", "previous_review_state_sha256") != previousReviewSHA || nestedString(resumed, "repair_resume", "new_review_state_sha256") != nestedString(resumed, "source", "review_state_sha256") || nestedString(resumed, "cursor", "scenario_id") != "HA-S-1" || nestedString(resumed, "cursor", "step_id") != "step-1" || findAcceptanceFinding(resumed, "HA-1")["status"] != "resolved" || len(listValue(resumed["repair_history"])) != 1 || optionalFileSHA256(backupPath) != backupSHA || optionalFileSHA256(journalPath) != journalSHA {
+		t.Fatalf("rollover did not preserve history/finding/failed cursor or backup and journal: %#v", resumed)
+	}
+	preparedSHA := optionalFileSHA256(acceptancePath)
+	out.Reset()
+	if code := runAccept(prepareArgs, &out); code != 0 || optionalFileSHA256(acceptancePath) != preparedSHA {
+		t.Fatalf("repeated prepare must be byte-idempotent (exit %d): %s", code, out.String())
+	}
+	resumed["status"] = "accepted"
+	newScenario["verdict"], newStep["result"], newStep["observed_result"], newTarget["acceptance_status"] = "pass", "pass", "Old observation copied back.", "ready"
+	newStep["confirmation_id"], newStep["evidence"] = confirmationID, evidence(confirmationID, "RT-RS-1", "human", "Old observation")
+	newOverall["verdict"], newOverall["human_decision"], newOverall["decision_confirmation_id"], newOverall["decision_evidence"] = "pass", "accept", decisionID, evidence(decisionID, "all-reviewed-targets", "human", "Old decision")
+	mustWriteReviewAcceptJSON(t, acceptancePath, resumed)
+	closeoutArgs := []string{"closeout", "--project-root", projectRoot, "--feature-dir", featureRel, "--expected-revision", "14", "--format", "json"}
+	out.Reset()
+	if code := runAccept(closeoutArgs, &out); code != 10 || !strings.Contains(out.String(), "structured human confirmation") {
+		t.Fatalf("old same-snapshot human proof must fail new cycle (exit %d): %s", code, out.String())
+	}
+	newStep["confirmation_id"], newStep["evidence"], newStep["observed_result"] = newConfirmationID, evidence(newConfirmationID, "RT-RS-1", "human", "New actual observation"), "New actual observation"
+	newOverall["decision_confirmation_id"], newOverall["decision_evidence"] = newDecisionID, evidence(newDecisionID, "all-reviewed-targets", "human", "New explicit decision")
+	mustWriteReviewAcceptJSON(t, acceptancePath, resumed)
+	out.Reset()
+	if code := runAccept(closeoutArgs, &out); code != 0 {
+		t.Fatalf("fresh confirmations must authorize acceptance after repair (exit %d): %s", code, out.String())
+	}
+	assertCloseoutConclusion(t, readReviewAcceptEnvelope(t, out.Bytes()), "PASS", "HA-S-1", "Workflow closeout is still pending")
 
 	t.Run("empty frozen acceptance universe still requires human decision", func(t *testing.T) {
 		root, dir, rel := newReviewAcceptWorkflowFeature(t, "103-accept-empty")

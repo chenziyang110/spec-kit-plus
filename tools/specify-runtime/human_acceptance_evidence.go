@@ -36,8 +36,9 @@ func materializeAcceptanceProofSlots(state, handoff map[string]any, review revie
 	source, _ := state["source"].(map[string]any)
 	set(source, "reviewed_snapshot_sha256", review.currentFingerprint)
 	set(source, "acceptance_universe_sha256", contract)
+	proofContract := acceptanceProofContract(contract, review)
 	overall, _ := state["overall"].(map[string]any)
-	set(overall, "decision_confirmation_id", humanAcceptanceConfirmationID(contract, "overall-decision"))
+	set(overall, "decision_confirmation_id", humanAcceptanceConfirmationID(proofContract, "overall-decision"))
 	set(overall, "decision_evidence", []any{})
 	for _, raw := range listValue(state["runtime_targets"]) {
 		target, _ := raw.(map[string]any)
@@ -60,7 +61,7 @@ func materializeAcceptanceProofSlots(state, handoff map[string]any, review revie
 		}
 		for _, raw := range listValue(scenario["steps"]) {
 			step, _ := raw.(map[string]any)
-			set(step, "confirmation_id", humanAcceptanceConfirmationID(contract, stringField(scenario, "id"), stringField(step, "id")))
+			set(step, "confirmation_id", humanAcceptanceConfirmationID(proofContract, stringField(scenario, "id"), stringField(step, "id")))
 			set(step, "result", "pending")
 			set(step, "observed_result", nil)
 			set(step, "evidence", []any{})
@@ -98,6 +99,10 @@ func validateAcceptedHumanEvidence(feature reviewAcceptFeature, state map[string
 		stringField(source, "reviewed_snapshot_sha256") != review.currentFingerprint || stringField(source, "acceptance_universe_sha256") != contract {
 		return []string{"human acceptance source must bind the current approved Review and frozen acceptance universe; run accept prepare"}
 	}
+	if err := validateCompletedAcceptanceRepair(state, review); err != nil {
+		return []string{err.Error()}
+	}
+	proofContract := acceptanceProofContract(contract, review)
 	errs := []string{}
 	frozenScenarios := listValue(handoff["human_acceptance_scenarios"])
 	if len(frozenScenarios) != len(listValue(state["scenarios"])) {
@@ -140,7 +145,7 @@ func validateAcceptedHumanEvidence(feature reviewAcceptFeature, state map[string
 			frozenStep, _ := raw.(map[string]any)
 			stepID := stringField(frozenStep, "id")
 			step := findObjectByID(scenario["steps"], stepID)
-			confirmation := humanAcceptanceConfirmationID(contract, id, stepID)
+			confirmation := humanAcceptanceConfirmationID(proofContract, id, stepID)
 			if stepID == "" || step == nil || stringField(step, "confirmation_id") != confirmation || stringField(step, "result") != "pass" ||
 				stringField(step, "action") != stringField(frozenStep, "action") || stringField(step, "expected_result") != stringField(frozenStep, "expected_result") ||
 				stringField(step, "observed_result") == "" || !hasHumanAcceptanceConfirmation(step["evidence"], confirmation, targetID, review.currentFingerprint) {
@@ -165,7 +170,7 @@ func validateAcceptedHumanEvidence(feature reviewAcceptFeature, state map[string
 		}
 	}
 	overall, _ := state["overall"].(map[string]any)
-	decisionID := humanAcceptanceConfirmationID(contract, "overall-decision")
+	decisionID := humanAcceptanceConfirmationID(proofContract, "overall-decision")
 	if stringField(overall, "decision_confirmation_id") != decisionID || !hasHumanAcceptanceConfirmation(overall["decision_evidence"], decisionID, "all-reviewed-targets", review.currentFingerprint) {
 		errs = append(errs, "overall decision requires separate explicit structured human acceptance confirmation")
 	}

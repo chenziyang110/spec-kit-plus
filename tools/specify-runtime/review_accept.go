@@ -234,26 +234,26 @@ func (service reviewAcceptService) prepareReview(featureDir string, expectedRevi
 	}
 	defer releaseWorkflow()
 	lastReopen := workflow.state.LastReopen
-	isAcceptanceRepair := lastReopen != nil &&
-		stringField(lastReopen, "source_stage") == "accept" &&
-		stringField(lastReopen, "target_stage") == "review"
+	isAcceptanceRepair := reviewIsAcceptanceRepair(workflow.state)
 	handoffPath := filepath.Join(feature.abs, implementationHandoffFilename)
 	handoff, err := readJSONObject(handoffPath)
 	if err != nil {
 		return blockedEnvelope("implementation handoff is unavailable", err.Error())
 	}
+	handoffSHA, err := fileSHA256(handoffPath)
+	if err != nil {
+		return blockedEnvelope("implementation handoff is unavailable", err.Error())
+	}
+	// A resolved blocker changes the caller CAS, not the frozen Review source.
+	origin := reviewOriginRevision(root, workflow.feature, workflow.state, handoffSHA)
 	sourceRevision, revisionOK := jsonInteger(handoff["source_revision"])
-	if !revisionOK || (!isAcceptanceRepair && sourceRevision != expectedRevision) {
-		env := workflowStateBlocked(workflow.feature, workflow.state, "implementation handoff revision mismatch", "implementation-handoff-revision-conflict", "implementation-handoff.json source_revision must match the owning Review revision; inspect the Implement handoff, do not replace the caller revision")
+	if !revisionOK || origin == 0 || (!isAcceptanceRepair && sourceRevision != origin) {
+		env := workflowStateBlocked(workflow.feature, workflow.state, "implementation handoff revision mismatch", "implementation-handoff-revision-conflict", "Inspect the owning workflow. Restore the exact original Implement handoff and resolution receipt or have Implement issue a fresh handoff; never edit the source revision.")
 		env.Data["source_revision"] = handoff["source_revision"]
 		env.Data["workflow_revision"] = workflow.state.Revision
 		env.Data["source_path"] = filepath.ToSlash(filepath.Join(feature.rel, implementationHandoffFilename))
 		env.NextArgv = env.ShowArgv
 		return env
-	}
-	handoffSHA, err := fileSHA256(handoffPath)
-	if err != nil {
-		return blockedEnvelope("implementation handoff is unavailable", err.Error())
 	}
 	if err := validateCanonicalImplementationHandoff(root, feature.abs, handoff); err != nil {
 		return blockedEnvelope("implementation handoff contract is invalid", err.Error())
@@ -267,7 +267,7 @@ func (service reviewAcceptService) prepareReview(featureDir string, expectedRevi
 	if handoffFingerprint != currentFingerprint {
 		candidate, candidateErr := readJSONObject(statePath)
 		if candidateErr != nil {
-			if os.IsNotExist(candidateErr) && !isAcceptanceRepair {
+			if os.IsNotExist(candidateErr) && !isAcceptanceRepair && origin == expectedRevision {
 				fingerprint = currentFingerprint
 				initialSnapshotRebase = true
 			} else {
@@ -278,7 +278,7 @@ func (service reviewAcceptService) prepareReview(featureDir string, expectedRevi
 				)
 			}
 		} else {
-			if ownershipErr := reviewStateOwnsHandoffDrift(candidate, handoffSHA, expectedRevision, isAcceptanceRepair); ownershipErr != nil {
+			if ownershipErr := reviewStateOwnsHandoffDrift(candidate, handoffSHA, origin, isAcceptanceRepair); ownershipErr != nil {
 				return unownedReviewSnapshotDriftEnvelope(handoffFingerprint, currentFingerprint, ownershipErr.Error())
 			}
 			if _, reconcileErr := reviewOwnedSnapshotDrift(root, feature, candidate); reconcileErr != nil {
@@ -328,14 +328,14 @@ func (service reviewAcceptService) prepareReview(featureDir string, expectedRevi
 			if isAcceptanceRepair || !restartStale {
 				return blockedEnvelope("existing review state is malformed", "preserve review-state.json and rerun review prepare with --restart-stale: "+decodeErrorText(decodeErr))
 			}
-			return service.restartReviewState(root, feature, handoff, expectedRevision, handoffSHA, fingerprint, previousRaw, nil, decodeErrorText(decodeErr), "", "")
+			return service.restartReviewState(root, feature, handoff, origin, handoffSHA, fingerprint, previousRaw, nil, decodeErrorText(decodeErr), "", "")
 		}
 		source, _ := existing["source"].(map[string]any)
 		if isAcceptanceRepair {
 			findingID := stringField(lastReopen, "finding_id")
 			if source != nil &&
 				stringField(source, "implementation_handoff_sha256") == handoffSHA &&
-				intField(source, "workflow_revision") == expectedRevision &&
+				intField(source, "workflow_revision") == origin &&
 				stringField(source, "acceptance_finding_id") == findingID {
 				return preparedReviewEnvelope(feature.rel, existing, "acceptance repair Review cycle is already prepared")
 			}
@@ -362,7 +362,7 @@ func (service reviewAcceptService) prepareReview(featureDir string, expectedRevi
 				"status":                   "superseded-by-acceptance-repair",
 				"acceptance_finding_id":    context["finding_id"],
 			})
-			state := newReviewState(feature, handoff, expectedRevision, handoffSHA, fingerprint, previousCycle+1, previousDigest, "", rounds, context)
+			state := newReviewState(feature, handoff, origin, handoffSHA, fingerprint, previousCycle+1, previousDigest, "", rounds, context)
 			if err := attachReviewSnapshotManifest(root, feature, state, fingerprint); err != nil {
 				return errorEnvelope("failed to bind acceptance repair Review snapshot", err)
 			}
@@ -373,7 +373,7 @@ func (service reviewAcceptService) prepareReview(featureDir string, expectedRevi
 		}
 		if source != nil &&
 			stringField(source, "implementation_handoff_sha256") == handoffSHA &&
-			intField(source, "workflow_revision") == expectedRevision &&
+			intField(source, "workflow_revision") == origin &&
 			stringField(source, "implementation_fingerprint") == currentFingerprint && !restartStale {
 			upgraded := upgradeReviewExceptionContract(existing)
 			if existing["status"] != "approved" && stringField(source, "implementation_snapshot_manifest_ref") == "" {
@@ -393,7 +393,7 @@ func (service reviewAcceptService) prepareReview(featureDir string, expectedRevi
 			return blockedEnvelope("existing review state is stale", "preserve review-state.json and rerun review prepare with --restart-stale")
 		}
 		if handoffFingerprint != currentFingerprint && !legacyStateRebase {
-			if ownershipErr := reviewStateOwnsHandoffDrift(existing, handoffSHA, expectedRevision, isAcceptanceRepair); ownershipErr != nil {
+			if ownershipErr := reviewStateOwnsHandoffDrift(existing, handoffSHA, origin, isAcceptanceRepair); ownershipErr != nil {
 				return unownedReviewSnapshotDriftEnvelope(handoffFingerprint, currentFingerprint, ownershipErr.Error())
 			}
 			if _, reconcileErr := reviewOwnedSnapshotDrift(root, feature, existing); reconcileErr != nil {
@@ -404,7 +404,7 @@ func (service reviewAcceptService) prepareReview(featureDir string, expectedRevi
 		if legacyStateRebase {
 			reconciliation = "legacy-review-rebaseline"
 		}
-		return service.restartReviewState(root, feature, handoff, expectedRevision, handoffSHA, fingerprint, previousRaw, existing, "", reconciliation, handoffFingerprint)
+		return service.restartReviewState(root, feature, handoff, origin, handoffSHA, fingerprint, previousRaw, existing, "", reconciliation, handoffFingerprint)
 	}
 	if !os.IsNotExist(readErr) {
 		return blockedEnvelope("review state cannot be inspected", readErr.Error())
@@ -412,7 +412,7 @@ func (service reviewAcceptService) prepareReview(featureDir string, expectedRevi
 	if isAcceptanceRepair {
 		return blockedEnvelope("acceptance repair is missing the previous Review", "restore the previous approved review-state.json")
 	}
-	state := newReviewState(feature, handoff, expectedRevision, handoffSHA, fingerprint, 1, "", "", nil, nil)
+	state := newReviewState(feature, handoff, origin, handoffSHA, fingerprint, 1, "", "", nil, nil)
 	if initialSnapshotRebase {
 		markReviewSnapshotReconciliation(state, "initial-review-rebaseline", handoffFingerprint)
 	}
@@ -2043,8 +2043,7 @@ func (service reviewAcceptService) confirmReviewException(featureDir, exceptionI
 	return env
 }
 
-// Review-owned repair may restart only its original, still-active workflow
-// revision. Missing/stale provenance must not be converted into a guessed CAS.
+// Only a verified continuation can restart Review with a newer workflow CAS.
 func setReviewRecovery(env *Envelope, root string, feature reviewAcceptFeature, validation reviewValidationResult) {
 	sourceRevision, sourceKnown := jsonInteger(nestedAny(validation.state, "source", "workflow_revision"))
 	workflow := NewWorkflowService(root).Show(WorkflowShowRequest{FeatureDir: feature.rel})
@@ -2067,7 +2066,7 @@ func setReviewRecovery(env *Envelope, root string, feature reviewAcceptFeature, 
 		reason = "review-state-unavailable"
 	case !sourceKnown || sourceRevision < 1:
 		reason = "review-source-revision-unavailable"
-	case actualKnown && actualRevision != sourceRevision:
+	case actualKnown && actualRevision != sourceRevision && actualRevision != validation.continuationRevision:
 		reason = "review-source-revision-conflict"
 		env.Data["recovery_detail"] = fmt.Sprintf("Review state belongs to workflow revision %d; current revision is %d. Inspect the owner before restarting.", sourceRevision, actualRevision)
 	case workflow.Status != "ok" || !actualKnown || workflow.Data["stage"] != "review" || workflow.Data["status"] != "active":
@@ -2077,7 +2076,7 @@ func setReviewRecovery(env *Envelope, root string, feature reviewAcceptFeature, 
 			env.Data["recovery_owner"] = "review"
 			env.Data["recovery_reason"] = "implementation-snapshot-drift"
 			env.Data["reconciled_paths"] = stringSliceToAny(changedPaths)
-			env.NextArgv = reviewPrepareRestartArgv(feature.rel, sourceRevision)
+			env.NextArgv = reviewPrepareRestartArgv(feature.rel, actualRevision)
 			return
 		} else {
 			reason = "unattributed-implementation-drift"
@@ -2184,7 +2183,7 @@ func (service reviewAcceptService) closeoutReview(featureDir string, expectedRev
 }
 
 func (service reviewAcceptService) prepareHumanAcceptance(featureDir string) Envelope {
-	_, feature, env, ok := service.resolveFeature(featureDir)
+	root, feature, env, ok := service.resolveFeature(featureDir)
 	if !ok {
 		return env
 	}
@@ -2226,9 +2225,17 @@ func (service reviewAcceptService) prepareHumanAcceptance(featureDir string) Env
 	reviewSHA := optionalFileSHA256(filepath.Join(feature.abs, reviewStateFilename))
 	handoffSHA := optionalFileSHA256(handoffPath)
 	if existing, err := readJSONObject(statePath); err == nil {
+		// The old Review may still be approved while its repair is blocked. Never
+		// add proof slots to the journal-bound invalidated bytes before rollover.
+		if resume, _ := existing["repair_resume"].(map[string]any); resume != nil && stringField(resume, "new_review_state_sha256") == "" {
+			return service.resumeHumanAcceptanceRepair(root, feature, existing)
+		}
 		if source, ok := existing["source"].(map[string]any); ok &&
 			stringField(source, "review_state_sha256") == reviewSHA &&
 			stringField(source, "implementation_handoff_sha256") == handoffSHA {
+			if err := validateCompletedAcceptanceRepair(existing, reviewValidation); err != nil {
+				return acceptanceRepairBlocked(feature, err.Error())
+			}
 			if materializeAcceptanceProofSlots(existing, handoff, reviewValidation) {
 				if err := writeReviewAcceptJSONAtomic(statePath, existing); err != nil {
 					return errorEnvelope("failed to update pending Human Acceptance proof slots", err)
@@ -2241,6 +2248,11 @@ func (service reviewAcceptService) prepareHumanAcceptance(featureDir string) Env
 			return env
 		}
 		return blockedEnvelope("existing human acceptance state is stale", "preserve existing human-acceptance.json before restarting acceptance")
+	} else if !os.IsNotExist(err) {
+		return acceptanceRepairBlocked(feature, "preserve the existing unreadable human-acceptance.json: "+err.Error())
+	}
+	if nestedString(reviewValidation.state, "source", "acceptance_finding_id") != "" {
+		return acceptanceRepairBlocked(feature, "the routed repair's original acceptance state is missing; preserve the repair journal and backup")
 	}
 	state := newHumanAcceptanceState(feature, handoff, reviewValidation.state, handoffSHA, reviewSHA)
 	materializeAcceptanceProofSlots(state, handoff, reviewValidation)
@@ -2385,6 +2397,7 @@ func (service reviewAcceptService) routeHumanAcceptanceRepair(request routeHuman
 		"invalidated_acceptance_sha256": invalidatedSHA,
 		"acceptance_file":               humanAcceptanceFilename,
 		"backup_file":                   humanAcceptanceRepairBackupName,
+		"backup_sha256":                 fmt.Sprintf("%x", sha256.Sum256(originalRaw)),
 	}
 	if err := writeReviewAcceptJSONAtomic(journalPath, journal); err != nil {
 		return errorEnvelope("failed to write acceptance repair journal", err)
@@ -2445,11 +2458,12 @@ func (service reviewAcceptService) closeoutHumanAcceptance(featureDir string, ex
 }
 
 type reviewValidationResult struct {
-	valid              bool
-	fresh              bool
-	errors             []string
-	state              map[string]any
-	currentFingerprint string
+	continuationRevision int
+	valid                bool
+	fresh                bool
+	errors               []string
+	state                map[string]any
+	currentFingerprint   string
 }
 
 func validateReviewExceptions(feature reviewAcceptFeature, state map[string]any, currentFingerprint string) ([]string, int) {
@@ -2582,6 +2596,7 @@ func (service reviewAcceptService) validateReview(feature reviewAcceptFeature) r
 	}
 	handoffSHA := optionalFileSHA256(handoffPath)
 	currentFingerprint := sourceTreeFingerprint(service.projectRoot, feature.abs)
+	continuationRevision := 0
 	errors := []string{}
 	fresh := true
 	if err := validateCanonicalImplementationHandoff(service.projectRoot, feature.abs, handoff); err != nil {
@@ -2596,6 +2611,16 @@ func (service reviewAcceptService) validateReview(feature reviewAcceptFeature) r
 	} else {
 		if stringField(source, "implementation_handoff_sha256") != handoffSHA {
 			errors = append(errors, "review source implementation_handoff_sha256 is stale")
+		}
+		wf := reviewAcceptWorkflowFeature(feature)
+		if active, err := NewWorkflowService(service.projectRoot).readState(wf); err == nil && active.Stage == "review" && active.Status == "active" {
+			origin := reviewOriginRevision(service.projectRoot, wf, active, handoffSHA)
+			if origin == 0 || origin != intField(source, "workflow_revision") {
+				errors = append(errors, "review source is not bound to this active Review or its verified blocker resolution")
+				fresh = false
+			} else if origin != active.Revision && stringField(source, "implementation_handoff_sha256") == handoffSHA {
+				continuationRevision = active.Revision
+			}
 		}
 		expectedFingerprint := stringField(source, "implementation_fingerprint")
 		if expectedFingerprint != "" && expectedFingerprint != currentFingerprint {
@@ -2645,11 +2670,12 @@ func (service reviewAcceptService) validateReview(feature reviewAcceptFeature) r
 		errors = append(errors, exceptionErrors...)
 	}
 	return reviewValidationResult{
-		valid:              len(errors) == 0,
-		fresh:              fresh && (len(errors) == 0 || state["status"] != "approved"),
-		errors:             errors,
-		state:              state,
-		currentFingerprint: currentFingerprint,
+		continuationRevision: continuationRevision,
+		valid:                len(errors) == 0,
+		fresh:                fresh && (len(errors) == 0 || state["status"] != "approved"),
+		errors:               errors,
+		state:                state,
+		currentFingerprint:   currentFingerprint,
 	}
 }
 

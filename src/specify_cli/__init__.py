@@ -6418,9 +6418,12 @@ def ensure_executable_scripts(
 def _run_project_cognition_init_empty(
     project_path: Path, binary: Path
 ) -> tuple[bool, str]:
-    try:
+    runtime = ".\\.specify\\bin\\specify-runtime.exe" if os.name == "nt" else "./.specify/bin/specify-runtime"
+    status_query = f"{runtime} cognition status --format json"
+
+    def invoke(command: str) -> tuple[int, dict]:
         result = subprocess.run(
-            [str(binary), "cognition", "init-empty", "--format", "json"],
+            [str(binary), "cognition", command, "--format", "json"],
             cwd=project_path,
             capture_output=True,
             check=False,
@@ -6429,46 +6432,78 @@ def _run_project_cognition_init_empty(
             text=True,
             timeout=30,
         )
-    except (OSError, subprocess.SubprocessError) as exc:
-        return False, str(exc)
-    if result.returncode != 0:
-        detail = (result.stderr or result.stdout).strip()
-        return (
-            False,
-            detail
-            or f"specify-runtime cognition init-empty exited {result.returncode}",
-        )
-    try:
-        payload = json.loads(result.stdout or "{}")
-    except json.JSONDecodeError:
-        return True, "available; bootstrap status unknown"
-    if not isinstance(payload, dict):
-        return True, "available; bootstrap status unknown"
+        try:
+            payload = json.loads(result.stdout)
+        except json.JSONDecodeError:
+            payload = {}
+        if not isinstance(payload, dict):
+            payload = {}
+        if not payload and result.returncode != 0:
+            # Keep a bounded plain-text tool diagnostic, not an undecoded
+            # JSON envelope or a long stderr dump.
+            diagnostic = (result.stderr or result.stdout or "").strip()
+            if diagnostic and not diagnostic.startswith(("{", "[")):
+                payload["errors"] = [diagnostic.splitlines()[0][:400]]
+        # The public runtime wraps its original typed response in data. In
+        # particular a legitimate brownfield decline has outer status=ok.
+        data = payload.get("data")
+        return result.returncode, data if isinstance(data, dict) and "status" in data else payload
 
-    status = payload.get("status")
-    data = payload.get("data")
-    if not isinstance(data, dict):
-        data = {}
-    if status == "ok" and (
-        payload.get("baseline_kind") == "greenfield_empty"
-        or data.get("baseline_kind") == "greenfield_empty"
-    ):
-        return True, "greenfield baseline"
-    if status == "ok" and (
-        payload.get("already_initialized") is True
-        or data.get("already_initialized") is True
-    ):
-        return True, "already initialized"
-    if status == "declined":
-        warnings = payload.get("warnings")
-        if isinstance(warnings, list):
-            detail = "; ".join(str(warning) for warning in warnings if warning)
-            if detail:
-                return False, detail
-        detail = str(payload.get("detail") or payload.get("message") or "").strip()
-        return False, detail or "specify-runtime cognition init-empty declined"
-    detail = str(payload.get("detail") or payload.get("message") or "").strip()
-    return True, detail or "available; bootstrap status unknown"
+    def blocked(data: dict, code: int) -> str:
+        errors = data.get("errors")
+        reasons = [str(error) for error in errors[:2] if isinstance(error, str)] if isinstance(errors, list) else []
+        cause = data.get("cause_code")
+        detail = "; ".join(reasons) or (str(cause) if cause else f"Runtime readiness could not be verified (exit {code}).")
+        action = data.get("recovery_action") or data.get("recommended_next_action")
+        if action in ("run_map_scan_build", "project_cognition.rebuild"):
+            next_step = "Ask your agent to run sp-map-scan, then sp-map-build, to rebuild the unusable cognition baseline."
+        elif action == "project_cognition.resolve_status_access":
+            next_step = "Restore normal access to the reported status file, then rerun the same init command."
+        elif action == "project_cognition.repair_status":
+            next_step = "Inspect the current cognition status before retrying the repair; do not repeatedly retry unchanged failures."
+        elif action == "project_cognition.validate_and_complete_refresh":
+            next_step = "Ask your agent to resume the pending cognition refresh with sp-map-update."
+        else:
+            next_step = "Inspect the current cognition status, then follow the runtime's recovery guidance."
+        return "\n".join((
+            detail,
+            next_step,
+            f"Read-only diagnosis: {status_query}",
+            "Keep existing cognition state; do not delete status.json or the graph database to retry init.",
+        ))
+
+    try:
+        code, data = invoke("init-empty")
+        repaired = False
+        if (
+            (code != 0 or data.get("status") == "blocked")
+            and data.get("cause_owner") in (None, "status")
+            and data.get("recovery_action") == "project_cognition.repair_status"
+        ):
+            # The runtime validates graph ownership and reconstructs only the
+            # derived status. Never repair a graph-owned issue or clear state
+            # here. An owner-authorized repair gets at most one attempt.
+            repair_code, repair_data = invoke("repair-status")
+            if repair_code != 0 or repair_data.get("status") not in ("ok", "repaired"):
+                return False, blocked(repair_data, repair_code)
+            repaired = True
+            code, data = invoke("init-empty")
+    except (OSError, subprocess.SubprocessError) as exc:
+        return False, f"Could not complete cognition initialization: {exc}. Inspect with {status_query}."
+
+    status = data.get("status")
+    if code == 0 and status == "declined":
+        return True, "existing code; empty baseline intentionally skipped; use sp-map-scan then sp-map-build when needed"
+    if code == 0 and status == "ok" and data.get("readiness") != "blocked":
+        if data.get("baseline_kind") == "greenfield_empty":
+            return True, "greenfield baseline"
+        if data.get("already_initialized") is True:
+            detail = "existing status repaired and verified" if repaired else "already initialized"
+            if readiness := data.get("readiness"):
+                if readiness != "query_ready":
+                    detail += f"; cognition {readiness}; inspect status before relying on the map"
+            return True, detail
+    return False, blocked(data, code)
 
 
 def _materialize_constitution_template(template_text: str, project_path: Path) -> str:
@@ -7494,13 +7529,13 @@ def init(
                 if init_ok:
                     tracker.complete("project-cognition", init_detail)
                 else:
-                    project_cognition_baseline_warning = init_detail
-                    tracker.complete(
-                        "project-cognition", "available; empty baseline skipped"
+                    project_cognition_baseline_warning = init_detail or "Cognition readiness could not be verified."
+                    tracker.error(
+                        "project-cognition", "runtime available; cognition blocked"
                     )
             except Exception as exc:
-                project_cognition_install_warning = str(exc)
-                tracker.skip("project-cognition", "download skipped")
+                project_cognition_install_warning = str(exc).strip() or type(exc).__name__
+                tracker.error("project-cognition", "required runtime not installed")
 
             tracker.start("integration")
             manifest = previous_manifest or IntegrationManifest(
@@ -7715,11 +7750,13 @@ def init(
                         f"[yellow]Warning:[/yellow] Failed to install preset: {preset_err}"
                     )
 
-            tracker.complete(
-                "final",
-                "partial" if deferred_profiles or launcher_conflicts or (upsert and project_cognition_install_warning)
-                else "project ready",
+            partial = bool(
+                deferred_profiles
+                or launcher_conflicts
+                or project_cognition_install_warning
+                or project_cognition_baseline_warning
             )
+            tracker.complete("final", "partial" if partial else "project ready")
         except (typer.Exit, SystemExit):
             raise
         except Exception as e:
@@ -7755,7 +7792,6 @@ def init(
             pass
 
     console.print(tracker.render())
-    partial = bool(deferred_profiles or launcher_conflicts or (upsert and project_cognition_install_warning))
     if partial:
         console.print("\n[yellow]PARTIAL[/yellow] Updated what could be installed safely.")
     else:
@@ -7771,15 +7807,21 @@ def init(
         console.print(Text(f"Launcher was not refreshed: {conflict}. Fix it and rerun the same init command."))
 
     if project_cognition_install_warning:
+        retry = (
+            "Rerun the same init command from this project directory."
+            if here
+            else "Open the newly created project directory and rerun your installer using init . with the same AI and options."
+        )
         console.print()
         console.print(
             _open_block(
                 "Project Cognition Runtime",
                 [
-                    "[yellow]Warning:[/yellow] specify-runtime could not be auto-installed during init.",
+                    "[yellow]Incomplete:[/yellow] the required project runtime could not be installed or refreshed.",
                     project_cognition_install_warning,
+                    "Managed workflow assets were installed where safe; runtime-backed Skills are not confirmed usable.",
                     "",
-                    "[dim]Install the prebuilt specify-runtime release binary manually or set SPECIFY_RUNTIME_BIN as a one-time bootstrap seed, then rerun init so the project-local .specify/bin entrypoint is provisioned.[/dim]",
+                    f"[dim]Resolve the reported download or installation error. {retry} If necessary, provide the matching prebuilt specify-runtime binary using SPECIFY_RUNTIME_BIN as a one-time bootstrap seed.[/dim]",
                 ],
                 accent="yellow",
             )
@@ -7790,8 +7832,9 @@ def init(
             _open_block(
                 "Project Cognition Baseline",
                 [
-                    "[yellow]Warning:[/yellow] specify-runtime is available, but the greenfield empty baseline was not created.",
-                    project_cognition_baseline_warning,
+                    "[yellow]Incomplete:[/yellow] specify-runtime was installed, but project cognition could not be made ready.",
+                    "The installed Skills and project files are retained; do not treat the cognition baseline as ready.",
+                    *project_cognition_baseline_warning.splitlines(),
                 ],
                 accent="yellow",
             )

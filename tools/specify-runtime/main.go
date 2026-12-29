@@ -630,7 +630,7 @@ func runWorkflow(args []string, stdout io.Writer) int {
 	projectRoot := optionValue(args, "--project-root", ".")
 	service := NewWorkflowService(projectRoot)
 	emit := func(env Envelope) int {
-		return writeProjectOwnedEnvelope(stdout, env, projectRoot, "workflow")
+		return writeProjectOwnedEnvelope(stdout, env, projectRoot, "workflow", "hook")
 	}
 	switch args[0] {
 	case "show":

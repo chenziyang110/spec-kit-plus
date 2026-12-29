@@ -48,15 +48,17 @@ func runDiscussionMaterial(args []string, stdout io.Writer, mode, slug, projectR
 	}
 	if err != nil {
 		env := scriptDomainError("discussion", err)
-		env.NextArgv = []string{"specify-runtime", "discussion", "resolve", "--intent", "continue", "--slug", slug, "--format", "json"}
-		if workspace, _, findErr := service.findWorkspace(slug, true); findErr == nil {
+		if workspace, archived, findErr := service.findWorkspace(slug, true); findErr == nil {
 			if state, _, loadErr := service.loadState(workspace); loadErr == nil {
+				if !archived && discussionIncompleteStatuses[stringValue(state["status"])] && len(env.NextArgv) == 0 {
+					env.NextArgv = []string{"specify-runtime", "discussion", "resolve", "--intent", "continue", "--slug", slug, "--format", "json"}
+				}
 				if binding, bindErr := service.focusBinding(workspace, state); bindErr == nil {
 					env.Data["binding"] = binding
 				}
 			}
 		}
-		return writeEnvelope(stdout, env)
+		return writeProjectOwnedEnvelope(stdout, env, projectRoot, "discussion")
 	}
 	env := NewEnvelope("ok", "discussion material "+mode+" completed")
 	env.Data = data
@@ -78,7 +80,7 @@ func (service discussionService) materialMutationState(slug string) (string, map
 	if service.expectedStateSHA256 == "" {
 		return "", nil, fmt.Errorf("material commands require --expected-state-sha256 from discussion resolve")
 	}
-	if err := service.requireExpectedStateSHA(workspace); err != nil {
+	if err := service.requireExpectedStateSHA(workspace, slug, state, archived); err != nil {
 		return "", nil, err
 	}
 	if discussionMaterialsFrozen(state) {
@@ -335,7 +337,7 @@ func (service discussionService) readMaterial(slug, materialID, unitID string) (
 		return nil, fmt.Errorf("material state identity does not match its exact discussion slug")
 	}
 	if service.expectedStateSHA256 != "" {
-		if err := service.requireExpectedStateSHA(workspace); err != nil {
+		if err := service.requireExpectedStateSHA(workspace, slug, state, archived); err != nil {
 			return nil, err
 		}
 	}

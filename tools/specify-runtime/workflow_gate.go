@@ -60,6 +60,16 @@ func workflowArtifactGateFailure(feature workflowFeature, stage string, source E
 			validatedPath = filepath.ToSlash(filepath.Join(feature.Rel, "task-index.json"))
 		}
 	}
+	if missing := anyStringSlice(source.Data["missing"]); len(missing) != 0 {
+		// Keep the hook's file-level diagnosis instead of pointing at a
+		// default artifact that might already be present.
+		env.Data["missing"] = missing
+		validatedPath = missing[0]
+		env.Data["recovery_owner"] = "agent"
+		env.Data["recovery_action"] = "repair-missing-artifacts"
+		env.Data["recheck_argv"] = []string{"specify-runtime", "hook", "validate-artifacts", "--command", stage, "--feature-dir", feature.Rel, "--format", "json"}
+		env.Summary = "required workflow artifacts are missing; restore them in the owning stage before rechecking"
+	}
 	env.Data["validated_path"] = validatedPath
 	if errors, ok := source.Data["errors"].([]string); ok && len(errors) > 0 {
 		env.Data["errors"] = errors

@@ -1480,7 +1480,7 @@ def test_init_here_force_refreshes_unmodified_shared_scripts_but_preserves_user_
     )
     monkeypatch.setattr(
         "specify_cli._run_project_cognition_init_empty",
-        lambda *_args, **_kwargs: (False, "skipped in test"),
+        lambda *_args, **_kwargs: (True, "healthy runtime fixture"),
     )
     monkeypatch.setattr(
         "specify_cli.specify_runtime.ensure_binary",

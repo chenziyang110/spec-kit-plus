@@ -144,6 +144,9 @@ def test_conclusion_rule_covers_four_elements_without_new_gate(conclusion: str) 
     ):
         assert f"**{label}**" in conclusion
     assert "ongoing questions or discussion" in conclusion
+    assert "smallest authorized path" in conclusion
+    assert "last verified checkpoint and pending effects" in conclusion
+    assert "sanitized fixes after success" in conclusion
     assert "resume the original task" in conclusion
     assert "refresh-and-reconcile" in conclusion
     assert "reuse completed work" in conclusion

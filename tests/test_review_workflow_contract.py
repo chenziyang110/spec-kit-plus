@@ -431,6 +431,7 @@ def test_accept_requires_a_fresh_passed_review_and_routes_repairs_back_to_review
     for content in (classic, advanced):
         assert "unknown mechanism" in content
         assert "review" in content and "diagnostic packet" in content
+        assert "acceptance_return_argv" in content and "fresh review approval" in content
 
 
 def test_accept_is_agent_assisted_human_e2e_for_the_frozen_requirement_delta() -> None:

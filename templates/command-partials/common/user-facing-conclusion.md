@@ -1,5 +1,7 @@
 ## User-Facing Conclusion
 
+**Work toward the user's outcome.** Start with the smallest authorized path; expand only when evidence warrants it. On resume or model change, read only the relevant project records to restore scope, owner, last verified checkpoint and pending effects, not chat memory. Reuse applicable learning; record reusable, sanitized fixes after success, never as a prerequisite.
+
 **Recover before reporting a blocker.** Own the requested outcome. Diagnose and fix recoverable problems within authorization, verify the fix and resume the original task in this turn. For `refresh-and-reconcile`, run the returned read-only query, compare scope, ownership, evidence and side effects, reuse completed work and retry only a still-needed safe operation with fresh preconditions. Never just replace a revision, digest or fence, repeat an uncertain side effect, or apply approval to changed content. Stop unchanged retry loops. Ask only for a decision, permission or evidence that requires the user.
 
 At a substantive task's final user-facing response, including a workflow exit or a genuine blocker requiring the user, give a concise, actionable conclusion in the user's language. Use four clear labels or headings rather than leaving these points implicit in a log or link. Cover:

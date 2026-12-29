@@ -112,6 +112,10 @@ packet when the mechanism is unknown, then owns an independent Fix, independent
 revalidation, and any later handoff for a proven upstream truth gap. Preserve
 the failed scenario as the first return point, but after any repair invalidate
 every human result and rerun the full frozen universe; preserve no prior PASS.
+Use `accept route-repair` for the Review handoff, not a human-action blocker.
+On return, confirm fresh Review approval and the transition back to Accept
+before running `acceptance_return_argv` (`accept prepare`). Never edit a
+pending repair or transfer a previous human decision.
 A separately stated new-scope request belongs to a later feature workflow and
 must not bypass or rewrite the failed acceptance route. Human-owned
 environment, permission, protected-system, or physical-device blockers receive

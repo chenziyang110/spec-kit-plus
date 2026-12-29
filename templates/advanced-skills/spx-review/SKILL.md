@@ -43,7 +43,9 @@ an acceptance repair arrives through CLI-owned `accept route-repair` with
 `review` already active. Then run
 `{{specify-subcmd:specify-runtime review prepare --feature-dir <feature-dir> --expected-revision <revision> --format json}}`.
 Treat the resulting `review-state.json` as the canonical resumable Review state;
-if preparation reports stale or malformed Review-owned state outside an
+after a same-stage interruption, refresh the workflow revision and let the
+runtime verify continuity. Never rewrite the Implement handoff to match it.
+If preparation reports stale or malformed Review-owned state outside an
 acceptance-repair cycle, rerun it with `--restart-stale` so the runtime archives
 the exact old bytes and starts a fresh evidence cycle. Do not
 reconstruct its stable schema from prose. An acceptance repair must
