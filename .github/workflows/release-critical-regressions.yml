@@ -1,6 +1,12 @@
 name: Release critical regressions
 
 on:
+  workflow_dispatch:
+    inputs:
+      source_ref:
+        description: Source tag or commit to verify without publishing
+        required: true
+        type: string
   workflow_call:
     inputs:
       source_ref:
@@ -52,8 +58,30 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
+      - name: Isolate native fixture repositories under a physical temp root
+        shell: python
+        run: |
+          import os
+          from pathlib import Path
+          from tempfile import mkdtemp
+
+          # Default temp can be /var -> /private/var or an 8.3 user alias.
+          # Keep those aliases out of unrelated fixtures; explicit alias tests
+          # still create their own links and exercise containment rules.
+          root = Path(mkdtemp(dir=os.environ["RUNNER_TEMP"], prefix="sp-")).resolve(strict=True)
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env:
+              for key in ("TMPDIR", "TMP", "TEMP"):
+                  print(f"{key}={root}", file=env)
       - name: Check shared runtime recovery, native paths and Do contracts
         working-directory: tools/specify-runtime
+        # No background Git maintenance in repositories snapshotted for exact
+        # before/after checks. Preserve observation of every actual file write.
+        env:
+          GIT_CONFIG_COUNT: "2"
+          GIT_CONFIG_KEY_0: maintenance.auto
+          GIT_CONFIG_VALUE_0: "false"
+          GIT_CONFIG_KEY_1: gc.auto
+          GIT_CONFIG_VALUE_1: "0"
         run: >-
           go test -count=1 . ./internal/cli ./internal/specvalidate
           -run '^(TestProactive|TestAdmissionDoesNotQueue|TestCloseoutBaselineRecoveryArgv|TestBoundNativeActivityGreenfieldDebt|TestLegacyGreenfieldExactDebtReplay|TestLegacyCommittedGreenfieldWithoutNativeProof|TestBoundDoGreenfieldDebt|TestGreenfieldQuickRequiresJoinedOwner|TestSourceEvidenceProjectRootAlias|TestDoPrepareDeclaredFileArguments|TestDoPrepareArtifactPathExceptionPreservesSafetyRules|TestIssue173LegacyQueueReplaysAdoptionInOrder|TestIssue174JoinedImplementGreenfieldCloseout|TestIssue174RuntimeArgvSelectsCrossProjectRuntime|TestIssue175|TestReviewPrepareValidateAndCloseout|TestAcceptPrepareValidateCloseoutAndRouteRepair)'

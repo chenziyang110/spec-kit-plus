@@ -355,6 +355,13 @@ def test_public_runtime_publishers_require_native_critical_regressions():
     assert gate["jobs"]["resolve"]["steps"][0]["with"]["ref"] == "${{ inputs.source_ref }}"
     assert smoke["needs"] == "resolve"
     assert steps[0]["with"]["ref"] == "${{ needs.resolve.outputs.revision }}"
+    setup = next(i for i, step in enumerate(steps) if "RUNNER_TEMP" in step.get("run", ""))
+    native = next(i for i, step in enumerate(steps) if "go test" in step.get("run", ""))
+    assert setup < native
+    assert "resolve(strict=True)" in steps[setup]["run"]
+    assert all(key in steps[setup]["run"] for key in ("TMPDIR", "TMP", "TEMP"))
+    assert steps[native]["env"]["GIT_CONFIG_KEY_0"] == "maintenance.auto"
+    assert steps[native]["env"]["GIT_CONFIG_VALUE_0"] == "false"
     commands = "\n".join(step.get("run", "") for step in steps)
     for contract in (
         "TestAdmissionDoesNotQueue", "TestProactive", "TestLegacyGreenfieldExactDebtReplay",
