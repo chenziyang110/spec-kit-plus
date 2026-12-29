@@ -327,6 +327,10 @@ func TestDiscussionMaterialCompleteExtractionAndHandoff(t *testing.T) {
 		t.Fatalf("complete handoff draft: %#v", env)
 	}
 	digest := stringValue(env.Data["review_digest"])
+	stale := runScriptDomainEnvelope(t, runDiscussion, []string{"--project-root", root, "confirm-handoff", slug, "--digest", "outdated"})
+	if fresh := checkDigestRefresh(t, stale, "discussion", "validate-handoff", digest); fresh["review_digest"] != digest || fresh["valid"] != true {
+		t.Fatalf("refresh did not return reviewable draft: %#v", fresh)
+	}
 	env = runScriptDomainEnvelope(t, runDiscussion, []string{"--project-root", root, "confirm-handoff", slug, "--digest", digest})
 	if env.Status != "ok" {
 		t.Fatalf("confirm complete handoff: %#v", env)

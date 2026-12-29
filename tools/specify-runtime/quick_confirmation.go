@@ -308,7 +308,8 @@ func (service quickService) confirmCheckpoint(workspacePath, workspace, digest s
 		return nil, fmt.Errorf("confirmation digest is required")
 	}
 	if doc.ConfirmationDigest != expected {
-		return nil, fmt.Errorf("confirmation digest mismatch: expected %s", doc.ConfirmationDigest)
+		return nil, staleDigest(service.projectRoot, "confirmation digest mismatch: expected "+doc.ConfirmationDigest,
+			doc.ConfirmationDigest, "quick", "checkpoint-show", workspace, "--view", "decision")
 	}
 	if doc.ConfirmationState == "confirmed" || doc.ConfirmationState == "inherited" {
 		return doc, nil

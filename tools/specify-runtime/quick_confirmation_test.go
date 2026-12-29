@@ -156,6 +156,12 @@ active_lane: ""
 		t.Fatalf("delivery-only before confirm should fail")
 	}
 
+	stale := runScriptDomainEnvelope(t, runQuick, []string{"checkpoint-confirm", "260805-001", "--project-root", root, "--digest", strings.Repeat("0", 64)})
+	fresh := checkDigestRefresh(t, stale, "quick", "checkpoint-show", digest)
+	if fresh["confirmation_digest"] != digest || fresh["confirmation_state"] != "staged" {
+		t.Fatalf("refresh changed checkpoint: %#v", fresh)
+	}
+
 	env = runScriptDomainEnvelope(t, runQuick, []string{
 		"--project-root", root,
 		"checkpoint-confirm", "260805-001",

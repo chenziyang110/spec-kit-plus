@@ -342,6 +342,7 @@ func executionCheckpoint(args []string, stdout io.Writer) int {
 	if operationErr != nil {
 		env := executionControlErrorEnvelope("checkpoint execution", operationErr)
 		env.ShowArgv = executionShowArgv(activityID, projectRoot)
+		bindCoordinationRefresh(&env, operationErr, env.ShowArgv)
 		return writeEnvelope(stdout, env)
 	}
 	if closeErr != nil {
@@ -457,7 +458,8 @@ func executionGuard(args []string, stdout io.Writer) int {
 			"%w: current overview is revision %d with digest %s",
 			runcontrol.ErrExecutionSnapshotStale, currentRevision, currentSHA256,
 		))
-		env.ShowArgv = []string{"specify-runtime", "execution", "overview", "--current-work-id", currentWorkID, "--project-root", projectRoot, "--format", "json"}
+		bindReadOnlyRefresh(&env, "overview_stale", []string{"specify-runtime", "execution", "overview", "--current-work-id", currentWorkID, "--project-root", projectRoot, "--format", "json"})
+		env.Data["expected_revision"], env.Data["actual_revision"] = overviewRevision, currentRevision
 		return writeEnvelope(stdout, env)
 	}
 	if currentOverview.Status == "blocked" {
@@ -493,6 +495,11 @@ func executionGuard(args []string, stdout io.Writer) int {
 	if operationErr != nil {
 		env := executionControlErrorEnvelope("guard execution", operationErr)
 		env.ShowArgv = []string{"specify-runtime", "execution", "overview", "--current-work-id", currentWorkID, "--project-root", projectRoot, "--format", "json"}
+		if errors.Is(operationErr, runcontrol.ErrExecutionSnapshotStale) {
+			bindReadOnlyRefresh(&env, "overview_stale", env.ShowArgv)
+		} else {
+			bindCoordinationRefresh(&env, operationErr, executionShowArgv(activityID, projectRoot))
+		}
 		return writeEnvelope(stdout, env)
 	}
 	if closeErr != nil {
@@ -656,6 +663,7 @@ func executionComplete(args []string, stdout io.Writer) int {
 		bindExecutionScopeAuditRecovery(&env, operationErr, registration, projectRoot)
 		bindExecutionControlPlaneDriftRecovery(&env, operationErr, registration, projectRoot)
 		env.ShowArgv = executionShowArgv(activityID, projectRoot)
+		bindCoordinationRefresh(&env, operationErr, env.ShowArgv)
 		return writeEnvelope(stdout, env)
 	}
 	if closeErr != nil {

@@ -14,7 +14,7 @@ import (
 // A rebind is a guarded forward migration of an existing package. It never
 // rebuilds execution history or chooses a newer unadopted Design for a feature.
 func runTasksRebind(args []string) (map[string]any, error) {
-	parsed, err := parseCoordinationCommandArgs(args, 0, "--feature-dir", "--expected-task-index-sha256", "--expected-workflow-revision", "--expected-test-design-handoff-sha256", "--reason", "--task-updates-json", "--format")
+	parsed, err := parseCoordinationCommandArgs(args, 0, "--project-root", "--feature-dir", "--expected-task-index-sha256", "--expected-workflow-revision", "--expected-test-design-handoff-sha256", "--reason", "--task-updates-json", "--format")
 	if err != nil {
 		return nil, err
 	}
@@ -46,13 +46,15 @@ func runTasksRebind(args []string) (map[string]any, error) {
 		}
 	}
 	snapshot := &taskRebindSnapshot{root: root, files: map[string][]byte{}}
+	featureRef := projectRelativeSlash(root, feature)
 	indexPath := filepath.Join(feature, "task-index.json")
 	indexRaw, err := snapshot.read(indexPath, true)
 	if err != nil {
 		return nil, err
 	}
 	if taskControlSHA256(indexRaw) != expectedIndex {
-		return nil, fmt.Errorf("task-index digest is stale; inspect the current package before rebinding")
+		return nil, &taskSnapshotConflict{message: "task-index digest is stale; inspect the current package before rebinding",
+			root: root, resource: "task-index", show: taskArtifactQuery(featureRef + "/task-index.json")}
 	}
 	var index map[string]any
 	if err := json.Unmarshal(indexRaw, &index); err != nil || index == nil || intFromAny(index["version"]) != 2 {
@@ -75,7 +77,7 @@ func runTasksRebind(args []string) (map[string]any, error) {
 		return nil, err
 	}
 	if workflow.Revision != expectedRevision {
-		return nil, fmt.Errorf("workflow revision is stale: expected %d but current revision is %d", expectedRevision, workflow.Revision)
+		return nil, taskWorkflowConflict(root, featureRef, expectedRevision, workflow)
 	}
 	if workflow.Present && workflow.Stage != "tasks" && workflow.Stage != "implement" {
 		return nil, fmt.Errorf("tasks rebind requires workflow stage tasks or implement; reopen the owning stage first")
@@ -227,7 +229,12 @@ func runTasksRebind(args []string) (map[string]any, error) {
 		return nil, err
 	}
 	if anyString(index["test_design_handoff_sha256"]) != expectedHandoff {
-		return nil, fmt.Errorf("Test Design handoff digest is stale or missing; verify the current producer handoff before rebinding")
+		show := taskArtifactQuery(featureRef + "/test-design/handoff-to-tasks.json")
+		if snapshot.files[filepath.Join(producer, "handoff-to-tasks.json")] == nil {
+			show = taskArtifactQuery(featureRef + "/task-index.json")
+		}
+		return nil, &taskSnapshotConflict{message: "Test Design handoff digest is stale or missing; verify the current producer handoff before rebinding",
+			root: root, resource: "test-design-handoff", show: show}
 	}
 	if err := validateTaskControlAcceptance(feature, index); err != nil {
 		return nil, err

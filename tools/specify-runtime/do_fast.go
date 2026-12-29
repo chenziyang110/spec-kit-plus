@@ -49,7 +49,7 @@ func doPrepare(root string, input doStartInput, guidanceOffsets ...int) (map[str
 			return nil, err
 		}
 		if document.Revision != input.MethodBinding.Revision || document.ContentDigest != input.MethodBinding.ContentDigest {
-			return nil, fmt.Errorf("method binding is stale or mismatched")
+			return nil, fmt.Errorf("method binding is stale or mismatched: %w", newPlaybookRevisionConflict(document))
 		}
 		binding := *input.MethodBinding
 		input.MethodBinding = &binding

@@ -53,7 +53,8 @@ func runTeamSOP(args []string, stdout io.Writer) int {
 			"resume_point": "select one record from a reviewed portable bundle; for changed bytes preview again before importing"})
 		var conflict *playbookRevisionConflict
 		if errors.As(err, &conflict) {
-			env.Data["method_conflict"] = conflict.details()
+			conflict.bind(&env)
+			return writeProjectOwnedEnvelope(stdout, env, optionValue(args, "--project-root", "."), "playbook")
 		}
 		return writeEnvelope(stdout, env)
 	}

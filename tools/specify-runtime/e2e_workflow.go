@@ -354,9 +354,17 @@ func (service *e2eService) run(action string, args []string) (env Envelope) {
 		return service.unavailable("e2e state is unavailable", err)
 	}
 	revision, err := strconv.Atoi(optionValue(args, "--expected-revision", ""))
-	if err != nil || revision != state.Revision {
+	if err != nil || revision < 1 {
 		service.readinessBlocked = true
-		return service.failureWithState("blocked", "e2e revision changed; inspect status before retry", &state, fmt.Errorf("expected revision %d", state.Revision))
+		env := service.failureWithState("blocked", "e2e requires a valid revision", &state, fmt.Errorf("--expected-revision must be a positive integer"))
+		env.Data["error_code"] = "invalid-expected-revision"
+		return env
+	}
+	if revision != state.Revision {
+		service.readinessBlocked = true
+		env := service.failureWithState("blocked", "e2e revision changed; inspect status before retry", &state, fmt.Errorf("expected revision %d but current revision is %d", revision, state.Revision))
+		bindRevisionConflict(&env, revision, state.Revision, env.ShowArgv)
+		return env
 	}
 	if action == "reopen" {
 		return service.reopen(&state, args)

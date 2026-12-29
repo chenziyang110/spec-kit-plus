@@ -99,7 +99,7 @@ func doBlockFinish(root string, session DoSession, digest string, input doFinish
 		return session, fmt.Errorf("preserve the current blocker; resolve it with fresh evidence before replacing it")
 	}
 	if input.ExpectedRevision != session.Revision {
-		return session, fmt.Errorf("session revision conflict")
+		return session, &doSessionRevisionConflict{input.ExpectedRevision, session.Revision}
 	}
 	if session.KnowledgeStatus == "saved" || session.KnowledgeStatus == "not_applicable" {
 		return session, fmt.Errorf("completed operation cannot acquire a retroactive blocker")
@@ -167,7 +167,7 @@ func doEnsureBlockedWork(root string, session DoSession) error {
 
 func doResolveBlocker(root string, session DoSession, digest string, input doResumeInput) (DoSession, error) {
 	if input.ExpectedRevision != session.Revision {
-		return session, fmt.Errorf("session revision conflict")
+		return session, &doSessionRevisionConflict{input.ExpectedRevision, session.Revision}
 	}
 	recovery, extra, err := doPrepareRecovery(root, session, input)
 	if err != nil {

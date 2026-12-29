@@ -40,11 +40,20 @@ func (*playbookRevisionConflict) Error() string {
 	return "playbook_revision_conflict_reload_current"
 }
 
-func (conflict *playbookRevisionConflict) details() map[string]any {
-	return map[string]any{
+func (conflict *playbookRevisionConflict) bind(env *Envelope) {
+	// Inspect the live destination, not a potentially stale historical copy.
+	// The conflicting revision and digest remain evidence, never retry inputs.
+	show := playbookShowArgv(conflict.id, "summary", 0, "")
+	env.Data["method_conflict"] = map[string]any{
 		"id": conflict.id, "current_revision": conflict.revision, "base_digest": conflict.digest,
-		"show_argv": playbookShowArgv(conflict.id, "summary", conflict.revision, ""),
+		"show_argv": show,
 		"action":    "Inspect the current method. Use an explicit current method binding for deliberate reuse or a distinct target/variant for another operation; do not copy the digest just to overwrite it.",
+	}
+	env.Data["recovery_owner"] = "agent"
+	env.Data["recovery_action"] = "refresh-and-reconcile"
+	env.NextArgv = show
+	if len(env.ShowArgv) == 0 {
+		env.ShowArgv = show
 	}
 }
 

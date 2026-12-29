@@ -135,6 +135,9 @@ func runAccept(args []string, stdout io.Writer) int {
 	case "closeout":
 		expected, ok := intOption(args, "--expected-revision")
 		if !ok {
+			if hasFlag(args, "--expected-revision") {
+				return writeEnvelope(stdout, usageEnvelope("accept closeout --expected-revision must be an integer"))
+			}
 			root, feature, featureEnv, featureOK := service.resolveFeature(optionValue(args, "--feature-dir", ""))
 			if !featureOK {
 				return writeProjectOwnedEnvelope(stdout, featureEnv, service.projectRoot, "review", "accept", "workflow")
@@ -157,6 +160,60 @@ type reviewAcceptService struct {
 	projectRoot string
 }
 
+type reviewAcceptWorkflowContext struct {
+	owner   *WorkflowService
+	feature workflowFeature
+	state   workflowState
+}
+
+// A mutation and its revision/stage check share the Workflow owner's lock. Check
+// the caller's revision first; a persisted blocker or changed stage is not
+// permission to substitute a different revision.
+func lockReviewAcceptWorkflow(root string, feature reviewAcceptFeature, expected *int, stage, operation string) (reviewAcceptWorkflowContext, func(), Envelope, bool) {
+	owner := NewWorkflowService(root)
+	wf, err := owner.resolveFeature(feature.rel, "")
+	if err != nil {
+		return reviewAcceptWorkflowContext{}, nil, workflowInvalid("workflow feature directory is invalid", "invalid-feature-dir", err), false
+	}
+	release, env, locked := owner.acquireWorkflowLock(wf)
+	if !locked {
+		return reviewAcceptWorkflowContext{}, nil, env, false
+	}
+	keepLock := false
+	defer func() {
+		if !keepLock {
+			release()
+		}
+	}()
+	state, err := owner.readState(wf)
+	if err != nil {
+		return reviewAcceptWorkflowContext{}, nil, owner.stateReadFailure(wf, err), false
+	}
+	if expected != nil && *expected != state.Revision {
+		return reviewAcceptWorkflowContext{}, nil, workflowRevisionConflictWithState(wf, *expected, state), false
+	}
+	switch {
+	case isTerminalWorkflowState(state):
+		env = workflowStateBlocked(wf, state, "terminal workflow is immutable", "terminal-workflow-immutable")
+	case state.Status == "blocked":
+		env = workflowPersistedBlock(wf, state)
+	case state.Stage != stage || state.Status != "active":
+		code := "invalid-" + stage + "-stage"
+		if operation == "accept route-repair" {
+			code = "invalid-acceptance-repair-stage"
+		}
+		env = workflowStateBlocked(wf, state, operation+" requires active "+stage, code)
+		env.Data["required_stage"] = stage
+		env.Data["required_status"] = "active"
+	}
+	if env.Status != "" {
+		env.NextArgv = env.ShowArgv
+		return reviewAcceptWorkflowContext{}, nil, env, false
+	}
+	keepLock = true
+	return reviewAcceptWorkflowContext{owner: owner, feature: wf, state: state}, release, Envelope{}, true
+}
+
 type routeHumanAcceptanceRepairRequest struct {
 	featureDir        string
 	findingID         string
@@ -171,17 +228,12 @@ func (service reviewAcceptService) prepareReview(featureDir string, expectedRevi
 	if !ok {
 		return env
 	}
-	workflow := NewWorkflowService(root).Show(WorkflowShowRequest{FeatureDir: feature.rel})
-	if workflow.Status != "ok" {
-		return workflow
+	workflow, releaseWorkflow, env, ok := lockReviewAcceptWorkflow(root, feature, &expectedRevision, "review", "review prepare")
+	if !ok {
+		return env
 	}
-	if stage, _ := workflow.Data["stage"].(string); stage != "review" {
-		return blockedEnvelope("review prepare requires active review workflow stage", "workflow stage must be review")
-	}
-	if revision, ok := jsonInteger(workflow.Data["revision"]); !ok || revision != expectedRevision {
-		return blockedEnvelope("review prepare revision mismatch", "expected revision does not match workflow revision")
-	}
-	lastReopen, _ := workflow.Data["last_reopen"].(map[string]any)
+	defer releaseWorkflow()
+	lastReopen := workflow.state.LastReopen
 	isAcceptanceRepair := lastReopen != nil &&
 		stringField(lastReopen, "source_stage") == "accept" &&
 		stringField(lastReopen, "target_stage") == "review"
@@ -190,9 +242,14 @@ func (service reviewAcceptService) prepareReview(featureDir string, expectedRevi
 	if err != nil {
 		return blockedEnvelope("implementation handoff is unavailable", err.Error())
 	}
-	sourceRevision, ok := jsonInteger(handoff["source_revision"])
-	if !ok || (!isAcceptanceRepair && sourceRevision != expectedRevision) {
-		return blockedEnvelope("implementation handoff revision mismatch", "implementation-handoff.json source_revision must match expected revision")
+	sourceRevision, revisionOK := jsonInteger(handoff["source_revision"])
+	if !revisionOK || (!isAcceptanceRepair && sourceRevision != expectedRevision) {
+		env := workflowStateBlocked(workflow.feature, workflow.state, "implementation handoff revision mismatch", "implementation-handoff-revision-conflict", "implementation-handoff.json source_revision must match the owning Review revision; inspect the Implement handoff, do not replace the caller revision")
+		env.Data["source_revision"] = handoff["source_revision"]
+		env.Data["workflow_revision"] = workflow.state.Revision
+		env.Data["source_path"] = filepath.ToSlash(filepath.Join(feature.rel, implementationHandoffFilename))
+		env.NextArgv = env.ShowArgv
+		return env
 	}
 	handoffSHA, err := fileSHA256(handoffPath)
 	if err != nil {
@@ -445,10 +502,11 @@ func (service reviewAcceptService) bindReviewRuntimeTarget(featureDir string, ra
 	if !ok {
 		return env
 	}
-	workflow := NewWorkflowService(root).Show(WorkflowShowRequest{FeatureDir: feature.rel})
-	if workflow.Status != "ok" || stringField(workflow.Data, "stage") != "review" || stringField(workflow.Data, "status") != "active" {
-		return blockedEnvelope("review target binding requires active Review", "workflow stage must be active review")
+	_, releaseWorkflow, env, ok := lockReviewAcceptWorkflow(root, feature, nil, "review", "review target binding")
+	if !ok {
+		return env
 	}
+	defer releaseWorkflow()
 	release, lockEnv, locked := acquireReviewAcceptLock(filepath.Join(feature.abs, ".review-state.lock"))
 	if !locked {
 		return lockEnv
@@ -1794,10 +1852,11 @@ func (service reviewAcceptService) proposeReviewException(featureDir string, raw
 	if !ok {
 		return env
 	}
-	workflow := NewWorkflowService(root).Show(WorkflowShowRequest{FeatureDir: feature.rel})
-	if workflow.Status != "ok" || workflow.Data["stage"] != "review" || workflow.Data["status"] != "active" {
-		return blockedEnvelope("review exception requires active Review", "workflow stage must be active review")
+	_, releaseWorkflow, env, ok := lockReviewAcceptWorkflow(root, feature, nil, "review", "review exception")
+	if !ok {
+		return env
 	}
+	defer releaseWorkflow()
 	release, lockEnv, locked := acquireReviewAcceptLock(filepath.Join(feature.abs, ".review-state.lock"))
 	if !locked {
 		return lockEnv
@@ -1879,10 +1938,11 @@ func (service reviewAcceptService) confirmReviewException(featureDir, exceptionI
 	if !reviewExceptionIDRE.MatchString(exceptionID) || proposalSHA == "" || !reviewExceptionConfirmationSources[confirmationSource] || statement == "" {
 		return usageEnvelope("exception-confirm requires a valid exception id, proposal digest, human confirmation source, and statement")
 	}
-	workflow := NewWorkflowService(root).Show(WorkflowShowRequest{FeatureDir: feature.rel})
-	if workflow.Status != "ok" || workflow.Data["stage"] != "review" || workflow.Data["status"] != "active" {
-		return blockedEnvelope("review exception requires active Review", "workflow stage must be active review")
+	_, releaseWorkflow, env, ok := lockReviewAcceptWorkflow(root, feature, nil, "review", "review exception")
+	if !ok {
+		return env
 	}
+	defer releaseWorkflow()
 	release, lockEnv, locked := acquireReviewAcceptLock(filepath.Join(feature.abs, ".review-state.lock"))
 	if !locked {
 		return lockEnv
@@ -1983,6 +2043,53 @@ func (service reviewAcceptService) confirmReviewException(featureDir, exceptionI
 	return env
 }
 
+// Review-owned repair may restart only its original, still-active workflow
+// revision. Missing/stale provenance must not be converted into a guessed CAS.
+func setReviewRecovery(env *Envelope, root string, feature reviewAcceptFeature, validation reviewValidationResult) {
+	sourceRevision, sourceKnown := jsonInteger(nestedAny(validation.state, "source", "workflow_revision"))
+	workflow := NewWorkflowService(root).Show(WorkflowShowRequest{FeatureDir: feature.rel})
+	actualRevision, actualKnown := jsonInteger(workflow.Data["revision"])
+	if sourceKnown {
+		env.Data["review_source_revision"] = sourceRevision
+	}
+	if actualKnown {
+		env.Data["workflow_revision"] = actualRevision
+	}
+	if workflow.Data["stage"] != nil {
+		env.Data["workflow_stage"] = workflow.Data["stage"]
+	}
+	if workflow.Data["status"] != nil {
+		env.Data["workflow_status"] = workflow.Data["status"]
+	}
+	reason := ""
+	switch {
+	case validation.state == nil:
+		reason = "review-state-unavailable"
+	case !sourceKnown || sourceRevision < 1:
+		reason = "review-source-revision-unavailable"
+	case actualKnown && actualRevision != sourceRevision:
+		reason = "review-source-revision-conflict"
+		env.Data["recovery_detail"] = fmt.Sprintf("Review state belongs to workflow revision %d; current revision is %d. Inspect the owner before restarting.", sourceRevision, actualRevision)
+	case workflow.Status != "ok" || !actualKnown || workflow.Data["stage"] != "review" || workflow.Data["status"] != "active":
+		reason = "review-workflow-state-unavailable"
+	default:
+		if changedPaths, reconcileErr := reviewOwnedSnapshotDrift(root, feature, validation.state); reconcileErr == nil {
+			env.Data["recovery_owner"] = "review"
+			env.Data["recovery_reason"] = "implementation-snapshot-drift"
+			env.Data["reconciled_paths"] = stringSliceToAny(changedPaths)
+			env.NextArgv = reviewPrepareRestartArgv(feature.rel, sourceRevision)
+			return
+		} else {
+			reason = "unattributed-implementation-drift"
+			env.Data["recovery_detail"] = reconcileErr.Error()
+		}
+	}
+	env.Data["recovery_owner"] = "workflow"
+	env.Data["recovery_reason"] = reason
+	env.ShowArgv = workflowShowArgv(reviewAcceptWorkflowFeature(feature))
+	env.NextArgv = env.ShowArgv
+}
+
 func (service reviewAcceptService) resumeReviewAudit(featureDir string) Envelope {
 	root, feature, env, ok := service.resolveFeature(featureDir)
 	if !ok {
@@ -1996,36 +2103,19 @@ func (service reviewAcceptService) resumeReviewAudit(featureDir string) Envelope
 	env.Data["state_path"] = filepath.Join(feature.rel, reviewStateFilename)
 	env.Data["current_fingerprint"] = sourceTreeFingerprint(root, feature.abs)
 	env.Data["findings"] = []any{}
+	env.ShowArgv = reviewShowArgv(feature.rel)
 	if validation.state != nil {
 		env.Data["status"] = validation.state["status"]
 		env.Data["state"] = validation.state
 		if findings, ok := validation.state["findings"].([]any); ok {
 			env.Data["findings"] = findings
 		}
-		source, _ := validation.state["source"].(map[string]any)
-		if !validation.fresh && source != nil && intField(source, "workflow_revision") > 0 {
-			if changedPaths, reconcileErr := reviewOwnedSnapshotDrift(root, feature, validation.state); reconcileErr == nil {
-				env.Data["recovery_owner"] = "review"
-				env.Data["recovery_reason"] = "implementation-snapshot-drift"
-				env.Data["reconciled_paths"] = stringSliceToAny(changedPaths)
-				env.NextArgv = []string{
-					"specify-runtime", "review", "prepare",
-					"--feature-dir", feature.rel,
-					"--expected-revision", strconv.Itoa(intField(source, "workflow_revision")),
-					"--restart-stale", "--format", "json",
-				}
-			} else {
-				env.Data["recovery_owner"] = "workflow"
-				env.Data["recovery_reason"] = "unattributed-implementation-drift"
-				env.Data["recovery_detail"] = reconcileErr.Error()
-			}
-		} else {
-			env.NextArgv = []string{"specify-runtime", "review", "validate", "--feature-dir", feature.rel, "--format", "json"}
-		}
-	} else {
-		env.NextArgv = []string{"specify-runtime", "review", "prepare", "--feature-dir", feature.rel, "--expected-revision", "<revision>", "--format", "json"}
 	}
-	env.ShowArgv = reviewShowArgv(feature.rel)
+	if !validation.fresh {
+		setReviewRecovery(&env, root, feature, validation)
+	} else {
+		env.NextArgv = []string{"specify-runtime", "review", "validate", "--feature-dir", feature.rel, "--format", "json"}
+	}
 	return env
 }
 
@@ -2042,27 +2132,10 @@ func (service reviewAcceptService) validateReviewEnvelope(featureDir string) Env
 	env.Data["state"] = validation.state
 	env.Data["state_path"] = filepath.Join(feature.rel, reviewStateFilename)
 	env.Data["current_fingerprint"] = validation.currentFingerprint
-	if validation.state != nil && !validation.fresh {
-		source, _ := validation.state["source"].(map[string]any)
-		if source != nil && intField(source, "workflow_revision") > 0 {
-			if changedPaths, reconcileErr := reviewOwnedSnapshotDrift(root, feature, validation.state); reconcileErr == nil {
-				env.Data["recovery_owner"] = "review"
-				env.Data["recovery_reason"] = "implementation-snapshot-drift"
-				env.Data["reconciled_paths"] = stringSliceToAny(changedPaths)
-				env.NextArgv = []string{
-					"specify-runtime", "review", "prepare",
-					"--feature-dir", feature.rel,
-					"--expected-revision", strconv.Itoa(intField(source, "workflow_revision")),
-					"--restart-stale", "--format", "json",
-				}
-			} else {
-				env.Data["recovery_owner"] = "workflow"
-				env.Data["recovery_reason"] = "unattributed-implementation-drift"
-				env.Data["recovery_detail"] = reconcileErr.Error()
-			}
-		}
-	}
 	env.ShowArgv = reviewShowArgv(feature.rel)
+	if !validation.fresh {
+		setReviewRecovery(&env, root, feature, validation)
+	}
 	return env
 }
 
@@ -2071,16 +2144,11 @@ func (service reviewAcceptService) closeoutReview(featureDir string, expectedRev
 	if !ok {
 		return env
 	}
-	workflow := NewWorkflowService(root).Show(WorkflowShowRequest{FeatureDir: feature.rel})
-	if workflow.Status != "ok" {
-		return workflow
+	_, releaseWorkflow, env, ok := lockReviewAcceptWorkflow(root, feature, &expectedRevision, "review", "review closeout")
+	if !ok {
+		return env
 	}
-	if stage, _ := workflow.Data["stage"].(string); stage != "review" {
-		return blockedEnvelope("review closeout requires review workflow stage", "workflow stage must be review")
-	}
-	if revision, ok := jsonInteger(workflow.Data["revision"]); !ok || revision != expectedRevision {
-		return blockedEnvelope("review closeout revision mismatch", "expected revision does not match workflow revision")
-	}
+	defer releaseWorkflow()
 	validation := service.validateReview(feature)
 	if terminalErrors := reviewTerminalErrors(validation); len(terminalErrors) != 0 {
 		env := NewEnvelope("blocked", "review closeout blocked")
@@ -2227,6 +2295,11 @@ func (service reviewAcceptService) routeHumanAcceptanceRepair(request routeHuman
 		return lockEnv
 	}
 	defer release()
+	workflow, releaseWorkflow, env, ok := lockReviewAcceptWorkflow(root, feature, &request.expectedRevision, "accept", "accept route-repair")
+	if !ok {
+		return env
+	}
+	defer releaseWorkflow()
 	state, err := readJSONObject(statePath)
 	if err != nil {
 		return blockedEnvelope("human acceptance state is unavailable", err.Error())
@@ -2316,7 +2389,10 @@ func (service reviewAcceptService) routeHumanAcceptanceRepair(request routeHuman
 	if err := writeReviewAcceptJSONAtomic(journalPath, journal); err != nil {
 		return errorEnvelope("failed to write acceptance repair journal", err)
 	}
-	workflow := NewWorkflowService(root).Reopen(WorkflowReopenRequest{
+	// The caller's revision and stage were validated under the Workflow lock before
+	// invalidation. Reuse the owner's existing journal validator and reopen commit,
+	// without reacquiring the same lock or racing another workflow mutation.
+	result := workflow.owner.reopenAcceptanceRepairLocked(workflow.feature, workflow.state, WorkflowReopenRequest{
 		FeatureDir:       feature.rel,
 		To:               "review",
 		ExpectedRevision: request.expectedRevision,
@@ -2324,12 +2400,14 @@ func (service reviewAcceptService) routeHumanAcceptanceRepair(request routeHuman
 		FindingID:        findingID,
 		Evidence:         nonEmptyStrings(request.evidence),
 	})
-	workflow.Data["acceptance_state_path"] = filepath.Join(feature.rel, humanAcceptanceFilename)
-	workflow.Data["acceptance_status"] = "draft"
-	workflow.Data["repair_handoff_command"] = route
-	workflow.Data["owning_stage_command"] = "review"
-	workflow.Data["acceptance_return_argv"] = []string{"specify-runtime", "accept", "prepare", "--feature-dir", feature.rel, "--format", "json"}
-	return workflow
+	if result.Status == "ok" {
+		result.Data["acceptance_state_path"] = filepath.Join(feature.rel, humanAcceptanceFilename)
+		result.Data["acceptance_status"] = "draft"
+		result.Data["repair_handoff_command"] = route
+		result.Data["owning_stage_command"] = "review"
+		result.Data["acceptance_return_argv"] = []string{"specify-runtime", "accept", "prepare", "--feature-dir", feature.rel, "--format", "json"}
+	}
+	return result
 }
 
 func (service reviewAcceptService) closeoutHumanAcceptance(featureDir string, expectedRevision int) Envelope {
@@ -2337,16 +2415,11 @@ func (service reviewAcceptService) closeoutHumanAcceptance(featureDir string, ex
 	if !ok {
 		return env
 	}
-	workflow := NewWorkflowService(root).Show(WorkflowShowRequest{FeatureDir: feature.rel})
-	if workflow.Status != "ok" {
-		return workflow
+	_, releaseWorkflow, env, ok := lockReviewAcceptWorkflow(root, feature, &expectedRevision, "accept", "accept closeout")
+	if !ok {
+		return env
 	}
-	if stage, _ := workflow.Data["stage"].(string); stage != "accept" {
-		return blockedEnvelope("accept closeout requires accept workflow stage", "workflow stage must be accept")
-	}
-	if revision, ok := jsonInteger(workflow.Data["revision"]); !ok || revision != expectedRevision {
-		return blockedEnvelope("accept closeout revision mismatch", "expected revision does not match workflow revision")
-	}
+	defer releaseWorkflow()
 	result := service.validateHumanAcceptance(feature)
 	if !result.valid {
 		env := NewEnvelope("blocked", "human acceptance closeout blocked")

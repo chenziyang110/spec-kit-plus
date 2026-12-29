@@ -386,6 +386,13 @@ func TestExecutionGuardRejectsOverviewChangedAfterObservation(t *testing.T) {
 	if blockers[0]["code"] != "overview_stale" {
 		t.Fatalf("stale blocker = %#v", blockers)
 	}
+	argv := anyStringSlice(payload["next_argv"])
+	if len(argv) < 3 || argv[2] != "overview" || optionValue(argv, "--current-work-id", "") != "activity-stale-cli" {
+		t.Fatalf("stale overview must re-read the correct work: %q", argv)
+	}
+	if code, fresh := invokeCoordinationCLI(t, argv[1:]...); code != 0 || requireObject(t, fresh, "data")["coordination_revision"] == overview["coordination_revision"] {
+		t.Fatalf("overview refresh did not return current state: %#v", fresh)
+	}
 }
 
 func TestExecutionGuardBlocksSemanticConflictAcrossDifferentFiles(t *testing.T) {

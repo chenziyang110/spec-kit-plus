@@ -102,7 +102,8 @@ func TestDoIssue157ReusesExactContractAndReportsExplicitVariantConflict(t *testi
 	}
 	env := doErrorEnvelope(err, "")
 	conflict, _ := env.Data["method_conflict"].(map[string]any)
-	if conflict["id"] != method.ID || conflict["current_revision"] != method.Revision || conflict["base_digest"] != method.ContentDigest || len(env.ShowArgv) != 0 {
+	if conflict["id"] != method.ID || conflict["current_revision"] != method.Revision || conflict["base_digest"] != method.ContentDigest ||
+		!equalStringSlices(env.ShowArgv, playbookShowArgv(method.ID, "summary", 0, "")) {
 		t.Fatalf("missing revision or incorrect session recovery: %+v", env)
 	}
 	doPrepareValidationUnchanged(t, root, before)

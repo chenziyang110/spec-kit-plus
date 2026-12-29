@@ -1,5 +1,7 @@
 ## User-Facing Conclusion
 
+**Recover before reporting a blocker.** Own the requested outcome. Diagnose and fix recoverable problems within authorization, verify the fix and resume the original task in this turn. For `refresh-and-reconcile`, run the returned read-only query, compare scope, ownership, evidence and side effects, reuse completed work and retry only a still-needed safe operation with fresh preconditions. Never just replace a revision, digest or fence, repeat an uncertain side effect, or apply approval to changed content. Stop unchanged retry loops. Ask only for a decision, permission or evidence that requires the user.
+
 At a substantive task's final user-facing response, including a workflow exit or a genuine blocker requiring the user, give a concise, actionable conclusion in the user's language. Use four clear labels or headings rather than leaving these points implicit in a log or link. Cover:
 
 - **Outcome and scope**: the actual workflow verdict or task result, its scope, and relevant limits. Distinguish completed, partial, blocked, failed, planning-only, and read-only results; use the current workflow's authoritative status and never invent a pass or acceptance.

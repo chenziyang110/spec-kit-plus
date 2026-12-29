@@ -228,7 +228,7 @@ func runTestDesign(args []string, stdout io.Writer) int {
 	default:
 		env = testDesignFailure("usage-error", fmt.Sprintf("unknown test-design subcommand %q", args[0]), nil)
 	}
-	return writeEnvelope(stdout, env)
+	return writeProjectOwnedEnvelope(stdout, env, service.projectRoot, "test-design")
 }
 
 func testDesignValidateOptions(args []string) error {
@@ -303,8 +303,8 @@ func (service testDesignService) recover(args []string) Envelope {
 	if err != nil {
 		return testDesignFailure("blocked", "test-design recovery state is unavailable", err)
 	}
-	if revisionErr := testDesignCheckExpectedRevision(args, state); revisionErr != nil {
-		return testDesignFailure("blocked", "test-design recovery revision changed", revisionErr)
+	if blocked := checkResearchRevision(args, "test-design", state.Revision, false); blocked != nil {
+		return *blocked
 	}
 	manifest, err := testDesignReadManifest(root)
 	if err != nil {
@@ -474,15 +474,12 @@ func (service testDesignService) initialize(args []string) Envelope {
 			if !exists {
 				return testDesignFailure("blocked", "test-design update mode requires an existing matching workspace", fmt.Errorf("initialize the root with project-baseline or feature mode first"))
 			}
-			if !hasFlag(args, "--expected-revision") {
-				return testDesignFailure("blocked", "test-design update mode requires --expected-revision", fmt.Errorf("read the current revision with test-design status and retry with CAS"))
-			}
 			previous, readErr := testDesignReadState(root)
 			if readErr != nil {
 				return testDesignFailure("blocked", "existing test-design state is invalid", readErr)
 			}
-			if revisionErr := testDesignCheckExpectedRevision(args, previous); revisionErr != nil {
-				return testDesignFailure("blocked", "test-design revision changed", revisionErr)
+			if blocked := checkResearchRevision(args, "test-design", previous.Revision, true); blocked != nil {
+				return *blocked
 			}
 			if matchErr := testDesignStateMatchesRoot(previous, scope, featureRef, rootRef); matchErr != nil {
 				return testDesignFailure("blocked", "test-design update root does not match existing state", matchErr)
@@ -679,8 +676,8 @@ func (service testDesignService) universeBuild(args []string) Envelope {
 		if readErr != nil {
 			return testDesignFailure("blocked", "test-design state is unavailable", readErr)
 		}
-		if revisionErr := testDesignCheckExpectedRevision(args, state); revisionErr != nil {
-			return testDesignFailure("blocked", "test-design revision changed", revisionErr)
+		if blocked := checkResearchRevision(args, "test-design", state.Revision, false); blocked != nil {
+			return *blocked
 		}
 		if state.Phase != "scoped" && state.Phase != "universe-ready" {
 			return testDesignFailure("blocked", "test-design universe cannot be rebuilt at the current phase", fmt.Errorf("current phase is %s", state.Phase))
@@ -735,8 +732,8 @@ func (service testDesignService) lanePrepare(args []string) Envelope {
 		if readErr != nil {
 			return testDesignFailure("blocked", "test-design state is unavailable", readErr)
 		}
-		if revisionErr := testDesignCheckExpectedRevision(args, state); revisionErr != nil {
-			return testDesignFailure("blocked", "test-design revision changed", revisionErr)
+		if blocked := checkResearchRevision(args, "test-design", state.Revision, false); blocked != nil {
+			return *blocked
 		}
 		if state.Phase != "universe-ready" && state.Phase != "discovery" {
 			return testDesignFailure("blocked", "discovery lanes require a frozen universe", fmt.Errorf("current phase is %s", state.Phase))
@@ -809,8 +806,8 @@ func (service testDesignService) laneLease(args []string) Envelope {
 		if readErr != nil {
 			return testDesignFailure("blocked", "test-design state is unavailable", readErr)
 		}
-		if revisionErr := testDesignCheckExpectedRevision(args, state); revisionErr != nil {
-			return testDesignFailure("blocked", "test-design revision changed", revisionErr)
+		if blocked := checkResearchRevision(args, "test-design", state.Revision, false); blocked != nil {
+			return *blocked
 		}
 		manifest, manifestErr := testDesignReadManifest(root)
 		if manifestErr != nil {
@@ -895,8 +892,8 @@ func (service testDesignService) laneCheckpoint(args []string) Envelope {
 		if readErr != nil {
 			return testDesignFailure("blocked", "test-design state is unavailable", readErr)
 		}
-		if revisionErr := testDesignCheckExpectedRevision(args, state); revisionErr != nil {
-			return testDesignFailure("blocked", "test-design revision changed", revisionErr)
+		if blocked := checkResearchRevision(args, "test-design", state.Revision, false); blocked != nil {
+			return *blocked
 		}
 		manifest, manifestErr := testDesignReadManifest(root)
 		if manifestErr != nil {
@@ -1023,8 +1020,8 @@ func (service testDesignService) laneAccept(args []string) Envelope {
 		if readErr != nil {
 			return testDesignFailure("blocked", "test-design state is unavailable", readErr)
 		}
-		if revisionErr := testDesignCheckExpectedRevision(args, state); revisionErr != nil {
-			return testDesignFailure("blocked", "test-design revision changed", revisionErr)
+		if blocked := checkResearchRevision(args, "test-design", state.Revision, false); blocked != nil {
+			return *blocked
 		}
 		manifest, manifestErr := testDesignReadManifest(root)
 		if manifestErr != nil {
@@ -1148,8 +1145,8 @@ func (service testDesignService) gapReconcile(args []string) Envelope {
 		if readErr != nil {
 			return testDesignFailure("blocked", "test-design state is unavailable", readErr)
 		}
-		if revisionErr := testDesignCheckExpectedRevision(args, state); revisionErr != nil {
-			return testDesignFailure("blocked", "test-design revision changed", revisionErr)
+		if blocked := checkResearchRevision(args, "test-design", state.Revision, false); blocked != nil {
+			return *blocked
 		}
 		if state.Phase != "discovery" && state.Phase != "audit" {
 			return testDesignFailure("blocked", "test-design gaps can only be reconciled after discovery or an accepted audit", fmt.Errorf("current phase is %s", state.Phase))
@@ -1253,8 +1250,8 @@ func (service testDesignService) synthesize(args []string) Envelope {
 		if readErr != nil {
 			return testDesignFailure("blocked", "test-design state is unavailable", readErr)
 		}
-		if revisionErr := testDesignCheckExpectedRevision(args, state); revisionErr != nil {
-			return testDesignFailure("blocked", "test-design revision changed", revisionErr)
+		if blocked := checkResearchRevision(args, "test-design", state.Revision, false); blocked != nil {
+			return *blocked
 		}
 		manifest, manifestErr := testDesignReadManifest(root)
 		if manifestErr != nil {
@@ -1348,8 +1345,8 @@ func (service testDesignService) auditPrepare(args []string) Envelope {
 		if readErr != nil {
 			return testDesignFailure("blocked", "test-design state is unavailable", readErr)
 		}
-		if revisionErr := testDesignCheckExpectedRevision(args, state); revisionErr != nil {
-			return testDesignFailure("blocked", "test-design revision changed", revisionErr)
+		if blocked := checkResearchRevision(args, "test-design", state.Revision, false); blocked != nil {
+			return *blocked
 		}
 		if state.Phase != "synthesis" {
 			return testDesignFailure("blocked", "test-design audit requires accepted synthesis", fmt.Errorf("current phase is %s", state.Phase))
@@ -1437,8 +1434,8 @@ func (service testDesignService) validate(args []string) Envelope {
 		if readErr != nil {
 			return testDesignFailure("blocked", "test-design state is unavailable", readErr)
 		}
-		if revisionErr := testDesignCheckExpectedRevision(args, state); revisionErr != nil {
-			return testDesignFailure("blocked", "test-design revision changed", revisionErr)
+		if blocked := checkResearchRevision(args, "test-design", state.Revision, false); blocked != nil {
+			return *blocked
 		}
 		if state.Phase != "audit" || state.Audit.Status != "accepted" || state.Audit.ResultRef == nil || strings.TrimSpace(*state.Audit.ResultRef) == "" {
 			return testDesignFailure("blocked", "test-design validation requires the current accepted audit wave", fmt.Errorf("current phase/audit status is %s/%s", state.Phase, state.Audit.Status))
@@ -1529,8 +1526,8 @@ func (service testDesignService) publish(args []string) Envelope {
 		if readErr != nil {
 			return testDesignFailure("blocked", "test-design state is unavailable", readErr)
 		}
-		if revisionErr := testDesignCheckExpectedRevision(args, state); revisionErr != nil {
-			return testDesignFailure("blocked", "test-design revision changed", revisionErr)
+		if blocked := checkResearchRevision(args, "test-design", state.Revision, false); blocked != nil {
+			return *blocked
 		}
 		if state.Phase != "validated" && state.Phase != "handed-off" {
 			return testDesignFailure("blocked", "test-design publish requires a validated bundle", fmt.Errorf("current phase is %s", state.Phase))
@@ -1771,8 +1768,8 @@ func (service testDesignService) handoff(args []string) Envelope {
 		if readErr != nil {
 			return testDesignFailure("blocked", "test-design state is unavailable", readErr)
 		}
-		if revisionErr := testDesignCheckExpectedRevision(args, state); revisionErr != nil {
-			return testDesignFailure("blocked", "test-design revision changed", revisionErr)
+		if blocked := checkResearchRevision(args, "test-design", state.Revision, false); blocked != nil {
+			return *blocked
 		}
 		if state.Scope != "feature" || state.FeatureDir == nil || strings.TrimSpace(*state.FeatureDir) == "" {
 			return testDesignFailure("blocked", "test-design handoff to tasks requires feature scope", fmt.Errorf("current scope is %s", state.Scope))
@@ -4766,21 +4763,6 @@ func testDesignMarshal(value any) ([]byte, error) {
 func testDesignDigest(value []byte) string {
 	sum := sha256.Sum256(value)
 	return hex.EncodeToString(sum[:])
-}
-
-func testDesignCheckExpectedRevision(args []string, state testDesignState) error {
-	raw := strings.TrimSpace(optionValue(args, "--expected-revision", ""))
-	if raw == "" {
-		return nil
-	}
-	expected, err := strconv.Atoi(raw)
-	if err != nil || expected < 1 {
-		return fmt.Errorf("--expected-revision must be a positive integer")
-	}
-	if expected != state.Revision {
-		return fmt.Errorf("expected revision %d but current revision is %d", expected, state.Revision)
-	}
-	return nil
 }
 
 func testDesignStrictStrings(value any, label string, requireNonEmpty bool) ([]string, error) {

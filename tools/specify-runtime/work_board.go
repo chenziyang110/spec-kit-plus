@@ -230,6 +230,7 @@ func workClaim(args []string, stdout io.Writer) int {
 		env.Summary = "work scope claim blocked"
 		if workID := strings.TrimSpace(optionValue(args, "--current-work-id", os.Getenv("SPECIFY_WORK_ID"))); workID != "" {
 			env.ShowArgv = workShowArgv(workID, projectRoot)
+			bindCoordinationRefresh(&env, err, env.ShowArgv)
 		}
 		return writeEnvelope(stdout, env)
 	}
@@ -276,7 +277,7 @@ func workScopeAdd(args []string, stdout io.Writer) int {
 	})
 	closeErr := store.Close()
 	if operationErr != nil {
-		return writeEnvelope(stdout, workBoardErrorEnvelope("add work scope", operationErr))
+		return writeEnvelope(stdout, workMutationError("add work scope", operationErr, parsed))
 	}
 	if closeErr != nil {
 		return writeEnvelope(stdout, workBoardErrorEnvelope("close Work Board", closeErr))
@@ -327,7 +328,7 @@ func workCheckpoint(args []string, stdout io.Writer) int {
 	})
 	closeErr := store.Close()
 	if operationErr != nil {
-		return writeEnvelope(stdout, workBoardErrorEnvelope("checkpoint work", operationErr))
+		return writeEnvelope(stdout, workMutationError("checkpoint work", operationErr, parsed))
 	}
 	if closeErr != nil {
 		return writeEnvelope(stdout, workBoardErrorEnvelope("close Work Board", closeErr))
@@ -371,7 +372,7 @@ func workTransition(args []string, stdout io.Writer, target runcontrol.WorkStatu
 	})
 	closeErr := store.Close()
 	if operationErr != nil {
-		return writeEnvelope(stdout, workBoardErrorEnvelope("transition work", operationErr))
+		return writeEnvelope(stdout, workMutationError("transition work", operationErr, parsed))
 	}
 	if closeErr != nil {
 		return writeEnvelope(stdout, workBoardErrorEnvelope("close Work Board", closeErr))
@@ -435,7 +436,7 @@ func workInterrupt(args []string, stdout io.Writer) int {
 	}
 	closeErr := store.Close()
 	if operationErr != nil {
-		return writeEnvelope(stdout, workBoardErrorEnvelope("interrupt work", operationErr))
+		return writeEnvelope(stdout, workMutationError("interrupt work", operationErr, parsed))
 	}
 	if closeErr != nil {
 		return writeEnvelope(stdout, workBoardErrorEnvelope("close Work Board", closeErr))
@@ -527,7 +528,7 @@ func workResume(args []string, stdout io.Writer) int {
 	})
 	closeErr := store.Close()
 	if operationErr != nil {
-		return writeEnvelope(stdout, workBoardErrorEnvelope("resume work", operationErr))
+		return writeEnvelope(stdout, workMutationError("resume work", operationErr, parsed))
 	}
 	if closeErr != nil {
 		return writeEnvelope(stdout, workBoardErrorEnvelope("close Work Board", closeErr))
@@ -901,6 +902,12 @@ func writeIntentDTO(intent runcontrol.WriteIntent) map[string]any {
 		"updated_at_ms":  intent.UpdatedAtMS,
 		"released_at_ms": intent.ReleasedAtMS,
 	}
+}
+
+func workMutationError(action string, err error, parsed parsedCoordinationCommand) Envelope {
+	env := workBoardErrorEnvelope(action, err)
+	bindCoordinationRefresh(&env, err, workShowArgv(strings.TrimSpace(parsed.positionals[0]), parsed.option("--project-root", ".")))
+	return env
 }
 
 func workBoardErrorEnvelope(action string, err error) Envelope {

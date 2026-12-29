@@ -76,15 +76,19 @@ func runDo(args []string, stdout io.Writer) int {
 			return doError(stdout, fmt.Errorf("--timings is available for start, resume, validate, finish, and complete"), "")
 		}
 	}
+	projectRoot := parsed.option("--project-root", ".")
 	reportError := func(err error, id string, hasSession bool) int {
 		env := doErrorEnvelope(err, id)
+		if !hasSession && env.Data["method_conflict"] != nil {
+			env.ShowArgv = env.NextArgv
+		}
 		if (command == "complete" || command == "finish") && hasSession {
 			env.Data["guidance_argv"] = []string{"specify-runtime", "do", "validate", id, "--format", "json"}
 		}
 		for key, value := range timings.envelopeData() {
 			env.Data[key] = value
 		}
-		return writeEnvelope(stdout, env)
+		return writeProjectOwnedEnvelope(stdout, env, projectRoot, "do", "playbook")
 	}
 	active := parsed.option("--active", "")
 	if active != "" && (command != "show" || active != "true" || len(parsed.positionals) != 0 || parsed.option("--section", "") != "") {
@@ -103,7 +107,7 @@ func runDo(args []string, stdout io.Writer) int {
 	if (command == "show" || command == "validate" || command == "next") && parsed.option("--input-json", "") != "" {
 		return doError(stdout, fmt.Errorf("read-only show and validate do not accept mutation input"), "")
 	}
-	root, err := filepath.Abs(parsed.option("--project-root", "."))
+	root, err := filepath.Abs(projectRoot)
 	if err != nil {
 		return doError(stdout, err, "")
 	}
@@ -139,7 +143,7 @@ func runDo(args []string, stdout io.Writer) int {
 					}
 					err = &copy
 				}
-				return doError(stdout, err, "", "do-prepare-input")
+				return writeProjectOwnedEnvelope(stdout, doErrorEnvelope(err, "", "do-prepare-input"), root, "playbook")
 			}
 			env := NewEnvelope("ok", "operation inputs prepared; no session or Work created")
 			env.Data = data
@@ -327,15 +331,26 @@ func doError(stdout io.Writer, err error, id string, schemas ...string) int {
 	return writeEnvelope(stdout, doErrorEnvelope(err, id, schemas...))
 }
 
+type doSessionRevisionConflict struct{ expected, actual int }
+
+func (*doSessionRevisionConflict) Error() string { return "session revision conflict" }
+
 func doErrorEnvelope(err error, id string, schemas ...string) Envelope {
 	env := NewEnvelope("blocked", "operation cannot advance")
 	resume := "correct the input and retry the same operation; no session was created"
 	if doIDPattern.MatchString(id) {
 		resume = "inspect the exact session and preserve prior attempts"
+		env.ShowArgv = []string{"specify-runtime", "do", "show", id, "--format", "json"}
+		var stale *doSessionRevisionConflict
+		if errors.As(err, &stale) {
+			bindRevisionConflict(&env, stale.expected, stale.actual, env.ShowArgv)
+			env.Data["session_id"] = id
+			resume = "inspect the latest session and reconcile attempts before continuing; do not repeat side effects"
+		}
 	}
 	var conflict *playbookRevisionConflict
 	if errors.As(err, &conflict) {
-		env.Data["method_conflict"] = conflict.details()
+		conflict.bind(&env)
 		resume = "inspect the current method before attempting to save or start another method; preserve any prior attempts"
 	}
 	env.Blockers = append(env.Blockers, map[string]any{"code": "do-operation-blocked", "owner": "agent", "cause": err.Error(), "resume_point": resume})
@@ -367,9 +382,6 @@ func doErrorEnvelope(err error, id string, schemas ...string) Envelope {
 				env.Data["validation_errors"] = []playbookJSONIssue{{InstancePath: pointer, Keyword: "semantic", Message: strings.TrimSpace(strings.SplitN(err.Error(), "pointer=", 2)[0])}}
 			}
 		}
-	}
-	if doIDPattern.MatchString(id) {
-		env.ShowArgv = []string{"specify-runtime", "do", "show", id, "--format", "json"}
 	}
 	return env
 }
@@ -668,7 +680,7 @@ func doStart(root string, input doStartInput, profiles ...*doTimings) (DoSession
 			return empty, err
 		}
 		if doc.Revision != input.MethodBinding.Revision || doc.ContentDigest != input.MethodBinding.ContentDigest {
-			return empty, fmt.Errorf("method binding is stale or mismatched")
+			return empty, fmt.Errorf("method binding is stale or mismatched: %w", newPlaybookRevisionConflict(doc))
 		}
 		if input.Definition.Goal == "" {
 			input.Definition = doc.Definition
@@ -981,7 +993,7 @@ func doRecord(root string, session DoSession, oldDigest string, input doRecordIn
 		return session, fmt.Errorf("request_id was reused with a different payload")
 	}
 	if input.ExpectedRevision != session.Revision {
-		return session, fmt.Errorf("session revision conflict")
+		return session, &doSessionRevisionConflict{input.ExpectedRevision, session.Revision}
 	}
 	if session.ExecutionOutcome == "passed" {
 		return session, fmt.Errorf("execution already passed; resume knowledge capture without rerunning")
@@ -1039,7 +1051,7 @@ func doResume(root string, session DoSession, oldDigest string, input doResumeIn
 		return doResolveBlocker(root, session, oldDigest, input)
 	}
 	if input.ExpectedRevision != session.Revision {
-		return session, fmt.Errorf("session revision conflict")
+		return session, &doSessionRevisionConflict{input.ExpectedRevision, session.Revision}
 	}
 	if session.ExecutionOutcome == "passed" && input.AttemptID != "" {
 		return session, fmt.Errorf("execution already passed; repair knowledge persistence without reopening prior attempts")
@@ -1116,7 +1128,7 @@ func doFinish(root string, session DoSession, oldDigest string, input doFinishIn
 		return session, fmt.Errorf("completed guidance dispositions cannot be changed retroactively")
 	}
 	if input.ExpectedRevision != session.Revision {
-		return session, fmt.Errorf("session revision conflict")
+		return session, &doSessionRevisionConflict{input.ExpectedRevision, session.Revision}
 	}
 	validation := doValidate(root, session, true, timings)
 	if validation.Status != "passed" {

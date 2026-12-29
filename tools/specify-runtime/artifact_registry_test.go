@@ -10,6 +10,14 @@ import (
 )
 
 func TestArtifactTypeRegistryDescribesCanonicalAndDerivedArtifacts(t *testing.T) {
+	for _, suffix := range []string{"task-index.json", "test-design/handoff-to-tasks.json", "implementation-review/tasks/T1.json"} {
+		root := proactiveTempDir(t)
+		ref := ".specify/specs/001-legacy/" + suffix
+		writeArtifactTestFile(t, root, ref, `{"revision":1}`)
+		if code, reply := proactiveRun(t, append(taskArtifactQuery(ref)[1:], "--project-root", root)); code != 0 {
+			t.Fatalf("cannot read legacy task state %s: %#v", ref, reply)
+		}
+	}
 	specType, ok := LookupArtifactType(".specify/features/001-runtime/spec.md")
 	if !ok {
 		t.Fatalf("spec artifact type was not found")

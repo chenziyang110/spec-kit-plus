@@ -28,6 +28,7 @@ const (
 type quickIndexError struct {
 	reason string
 	digest string // If present, rebuild can CAS against this exact file or its absence.
+	stale  bool
 	git    []string
 }
 
@@ -55,7 +56,15 @@ func quickIndexBlock(projectRoot string, err error) Envelope {
 		blocker["observed_sha256"] = issue.digest
 		blocker["recovery"] = "Compare the index with the task STATUS.md files and save any unexpected bytes before rebuilding. Rebuild replaces only the derived index from STATUS.md; it does not release Work claims."
 		env.ShowArgv = []string{"specify-runtime", "artifact", "show", "--path", quickDerivedIndexRef, "--view", "full", "--project-root", projectRoot, "--format", "json"}
-		env.NextArgv = []string{"specify-runtime", "quick", "rebuild-index", "--expected-index-sha256", issue.digest, "--project-root", projectRoot, "--format", "json"}
+		if issue.digest == "missing" {
+			env.ShowArgv = []string{"specify-runtime", "artifact", "list", "--path-prefix", ".planning/quick/", "--project-root", projectRoot, "--format", "json"}
+		}
+		if issue.stale {
+			bindReadOnlyRefresh(&env, "digest-conflict", env.ShowArgv)
+			env.Data["actual_digest"] = issue.digest
+		} else {
+			env.NextArgv = []string{"specify-runtime", "quick", "rebuild-index", "--expected-index-sha256", issue.digest, "--project-root", projectRoot, "--format", "json"}
+		}
 	case len(issue.git) != 0:
 		blocker["recovery"] = "Review the Git diff, then unstage or correct only the index change before retrying. Rebuilding the working file does not change Git's staged or committed bytes."
 		env.ShowArgv = append([]string{"git", "-C", projectRoot}, issue.git...)
@@ -185,7 +194,7 @@ func (index quickIndex) loadVerified(tasks []map[string]any, override string) (q
 	}
 	if override != "" {
 		if override != current.digest {
-			return conflict("index changed since it was inspected; nothing was rebuilt")
+			return quickIndexFile{}, &quickIndexError{reason: "index changed since it was inspected; nothing was rebuilt", digest: current.digest, stale: true}
 		}
 		return current, nil
 	}
@@ -241,7 +250,7 @@ func (index quickIndex) publish(current quickIndexFile, tasks []map[string]any, 
 		return nil, err
 	}
 	if observed.digest != current.digest {
-		return nil, &quickIndexError{reason: "index changed during refresh; nothing was overwritten", digest: observed.digest}
+		return nil, &quickIndexError{reason: "index changed during refresh; nothing was overwritten", digest: observed.digest, stale: true}
 	}
 	if digest != current.digest {
 		if err := os.MkdirAll(filepath.Dir(index.file), 0o755); err != nil {

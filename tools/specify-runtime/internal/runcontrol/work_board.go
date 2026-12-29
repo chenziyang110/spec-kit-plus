@@ -1260,7 +1260,7 @@ func (store *Store) ResumeWork(ctx context.Context, params ResumeWorkParams) (Wo
 		return WorkItem{}, err
 	}
 	if work.Revision != params.ExpectedRevision {
-		return WorkItem{}, fmt.Errorf("%w: work %q is revision %d, expected %d", ErrRevisionConflict, work.WorkID, work.Revision, params.ExpectedRevision)
+		return WorkItem{}, &WorkRevisionConflict{WorkID: work.WorkID, Expected: params.ExpectedRevision, Actual: work.Revision}
 	}
 	if work.Status != WorkInterrupted {
 		return WorkItem{}, fmt.Errorf("%w: cannot resume %q work", ErrInvalidTransition, work.Status)
@@ -1670,9 +1670,20 @@ func requireWorkAuthority(work WorkItem, expectedRevision, fence, nowMS int64) e
 	return nil
 }
 
+type WorkRevisionConflict struct {
+	WorkID           string
+	Expected, Actual int64
+}
+
+func (e *WorkRevisionConflict) Error() string {
+	return fmt.Sprintf("%s: work %q is revision %d, expected %d", ErrRevisionConflict, e.WorkID, e.Actual, e.Expected)
+}
+
+func (e *WorkRevisionConflict) Unwrap() error { return ErrRevisionConflict }
+
 func requireWorkFence(work WorkItem, expectedRevision, fence int64) error {
 	if work.Revision != expectedRevision {
-		return fmt.Errorf("%w: work %q is revision %d, expected %d", ErrRevisionConflict, work.WorkID, work.Revision, expectedRevision)
+		return &WorkRevisionConflict{WorkID: work.WorkID, Expected: expectedRevision, Actual: work.Revision}
 	}
 	if work.Fence != fence {
 		return fmt.Errorf("%w: work %q holds fence %d, received %d", ErrStaleFence, work.WorkID, work.Fence, fence)

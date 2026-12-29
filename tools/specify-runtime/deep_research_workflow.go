@@ -228,7 +228,7 @@ func runDeepResearch(args []string, stdout io.Writer) int {
 	default:
 		env = deepResearchFailure("usage-error", fmt.Sprintf("unknown deep-research subcommand %q", args[0]), nil)
 	}
-	return writeEnvelope(stdout, env)
+	return writeProjectOwnedEnvelope(stdout, env, service.projectRoot, "deep-research")
 }
 
 func deepResearchHelpRequested(args []string) bool {
@@ -366,11 +366,8 @@ func (service deepResearchService) initialize(args []string) Envelope {
 			if readErr != nil {
 				return deepResearchFailure("blocked", "existing deep-research state is invalid", readErr)
 			}
-			if !hasFlag(args, "--expected-revision") {
-				return deepResearchFailure("blocked", "deep-research workspace already exists", fmt.Errorf("resume with deep-research status or reinitialize with the current --expected-revision"))
-			}
-			if revisionErr := deepResearchCheckExpectedRevision(args, previous, true); revisionErr != nil {
-				return deepResearchFailure("blocked", "deep-research revision changed", revisionErr)
+			if blocked := checkResearchRevision(args, "deep-research", previous.Revision, true); blocked != nil {
+				return *blocked
 			}
 			if previous.FeatureDir != featureRef || previous.ArtifactRoot != rootRef {
 				return deepResearchFailure("blocked", "existing deep-research state belongs to another feature", nil)
@@ -452,8 +449,8 @@ func (service deepResearchService) trackPrepare(args []string) Envelope {
 		if readErr != nil {
 			return deepResearchFailure("blocked", "deep-research state is unavailable", readErr)
 		}
-		if revisionErr := deepResearchCheckExpectedRevision(args, state, true); revisionErr != nil {
-			return deepResearchFailure("blocked", "deep-research revision changed", revisionErr)
+		if blocked := checkResearchRevision(args, "deep-research", state.Revision, true); blocked != nil {
+			return *blocked
 		}
 		if state.Phase != "scoped" {
 			return deepResearchFailure("blocked", "deep-research tracks can only be prepared from scoped state", fmt.Errorf("current phase is %s", state.Phase))
@@ -519,8 +516,8 @@ func (service deepResearchService) trackLease(args []string) Envelope {
 		if readErr != nil {
 			return deepResearchFailure("blocked", "deep-research state is unavailable", readErr)
 		}
-		if revisionErr := deepResearchCheckExpectedRevision(args, state, true); revisionErr != nil {
-			return deepResearchFailure("blocked", "deep-research revision changed", revisionErr)
+		if blocked := checkResearchRevision(args, "deep-research", state.Revision, true); blocked != nil {
+			return *blocked
 		}
 		if state.Phase != "researching" {
 			return deepResearchFailure("blocked", "deep-research tracks are not leasable", fmt.Errorf("current phase is %s", state.Phase))
@@ -584,8 +581,8 @@ func (service deepResearchService) trackYield(args []string) Envelope {
 		if readErr != nil {
 			return deepResearchFailure("blocked", "deep-research state is unavailable", readErr)
 		}
-		if revisionErr := deepResearchCheckExpectedRevision(args, state, true); revisionErr != nil {
-			return deepResearchFailure("blocked", "deep-research revision changed", revisionErr)
+		if blocked := checkResearchRevision(args, "deep-research", state.Revision, true); blocked != nil {
+			return *blocked
 		}
 		manifest, manifestErr := deepResearchReadManifest(root)
 		if manifestErr != nil {
@@ -633,8 +630,8 @@ func (service deepResearchService) trackSubmit(args []string) Envelope {
 		if readErr != nil {
 			return deepResearchFailure("blocked", "deep-research state is unavailable", readErr)
 		}
-		if revisionErr := deepResearchCheckExpectedRevision(args, state, true); revisionErr != nil {
-			return deepResearchFailure("blocked", "deep-research revision changed", revisionErr)
+		if blocked := checkResearchRevision(args, "deep-research", state.Revision, true); blocked != nil {
+			return *blocked
 		}
 		if state.Phase != "researching" {
 			return deepResearchFailure("blocked", "deep-research track results are not accepted at this phase", fmt.Errorf("current phase is %s", state.Phase))
@@ -716,8 +713,8 @@ func (service deepResearchService) trackReject(args []string) Envelope {
 		if readErr != nil {
 			return deepResearchFailure("blocked", "deep-research state is unavailable", readErr)
 		}
-		if revisionErr := deepResearchCheckExpectedRevision(args, state, true); revisionErr != nil {
-			return deepResearchFailure("blocked", "deep-research revision changed", revisionErr)
+		if blocked := checkResearchRevision(args, "deep-research", state.Revision, true); blocked != nil {
+			return *blocked
 		}
 		if state.Phase != "researching" {
 			return deepResearchFailure("blocked", "deep-research track rejection is not available at this phase", fmt.Errorf("current phase is %s", state.Phase))
@@ -836,8 +833,8 @@ func (service deepResearchService) trackAccept(args []string) Envelope {
 		if readErr != nil {
 			return deepResearchFailure("blocked", "deep-research state is unavailable", readErr)
 		}
-		if revisionErr := deepResearchCheckExpectedRevision(args, state, true); revisionErr != nil {
-			return deepResearchFailure("blocked", "deep-research revision changed", revisionErr)
+		if blocked := checkResearchRevision(args, "deep-research", state.Revision, true); blocked != nil {
+			return *blocked
 		}
 		if freshnessErr := service.requireFreshSpec(state); freshnessErr != nil {
 			return deepResearchFailure("blocked", "deep-research specification source is stale", freshnessErr)
@@ -1315,8 +1312,8 @@ func (service deepResearchService) synthesize(args []string) Envelope {
 		if readErr != nil {
 			return deepResearchFailure("blocked", "deep-research state is unavailable", readErr)
 		}
-		if revisionErr := deepResearchCheckExpectedRevision(args, state, true); revisionErr != nil {
-			return deepResearchFailure("blocked", "deep-research revision changed", revisionErr)
+		if blocked := checkResearchRevision(args, "deep-research", state.Revision, true); blocked != nil {
+			return *blocked
 		}
 		if state.Phase != "researching" {
 			return deepResearchFailure("blocked", "deep-research synthesis is not available at this phase", fmt.Errorf("current phase is %s", state.Phase))
@@ -1392,8 +1389,8 @@ func (service deepResearchService) auditPrepare(args []string) Envelope {
 		if readErr != nil {
 			return deepResearchFailure("blocked", "deep-research state is unavailable", readErr)
 		}
-		if revisionErr := deepResearchCheckExpectedRevision(args, state, true); revisionErr != nil {
-			return deepResearchFailure("blocked", "deep-research revision changed", revisionErr)
+		if blocked := checkResearchRevision(args, "deep-research", state.Revision, true); blocked != nil {
+			return *blocked
 		}
 		if state.Phase != "synthesized" || state.Synthesis.Ref == nil || state.Synthesis.SHA256 == nil {
 			return deepResearchFailure("blocked", "deep-research audit requires a current synthesis", nil)
@@ -1480,8 +1477,8 @@ func (service deepResearchService) auditAccept(args []string) Envelope {
 		if readErr != nil {
 			return deepResearchFailure("blocked", "deep-research state is unavailable", readErr)
 		}
-		if revisionErr := deepResearchCheckExpectedRevision(args, state, true); revisionErr != nil {
-			return deepResearchFailure("blocked", "deep-research revision changed", revisionErr)
+		if blocked := checkResearchRevision(args, "deep-research", state.Revision, true); blocked != nil {
+			return *blocked
 		}
 		if state.Phase != "audit" || state.Audit.Status != "prepared" || state.Audit.RequestRef == nil || state.Audit.RequestSHA256 == nil {
 			return deepResearchFailure("blocked", "deep-research audit is not prepared", nil)
@@ -1583,8 +1580,8 @@ func (service deepResearchService) validate(args []string) Envelope {
 		if readErr != nil {
 			return deepResearchFailure("blocked", "deep-research state is unavailable", readErr)
 		}
-		if revisionErr := deepResearchCheckExpectedRevision(args, state, true); revisionErr != nil {
-			return deepResearchFailure("blocked", "deep-research revision changed", revisionErr)
+		if blocked := checkResearchRevision(args, "deep-research", state.Revision, true); blocked != nil {
+			return *blocked
 		}
 		if state.Phase != "audited" || state.Audit.Status != "accepted" {
 			return deepResearchFailure("blocked", "deep-research validation requires an accepted independent audit", nil)
@@ -1629,8 +1626,8 @@ func (service deepResearchService) publish(args []string) Envelope {
 		if readErr != nil {
 			return deepResearchFailure("blocked", "deep-research state is unavailable", readErr)
 		}
-		if revisionErr := deepResearchCheckExpectedRevision(args, state, true); revisionErr != nil {
-			return deepResearchFailure("blocked", "deep-research revision changed", revisionErr)
+		if blocked := checkResearchRevision(args, "deep-research", state.Revision, true); blocked != nil {
+			return *blocked
 		}
 		if state.Phase == "published" {
 			binding, verifyErr := service.verifyPublishedHandoff(featurePath, featureRef, "", "")
@@ -2945,24 +2942,6 @@ func deepResearchReadFeasibilityGate(path string) (deepResearchFeasibilityGate, 
 	gate.CapabilityRefs = capabilityRefs
 	gate.ReasonRefs = reasonRefs
 	return gate, raw, nil
-}
-
-func deepResearchCheckExpectedRevision(args []string, state deepResearchState, required bool) error {
-	raw := strings.TrimSpace(optionValue(args, "--expected-revision", ""))
-	if raw == "" {
-		if required {
-			return fmt.Errorf("--expected-revision is required for this mutation")
-		}
-		return nil
-	}
-	expected, err := strconv.Atoi(raw)
-	if err != nil || expected < 1 {
-		return fmt.Errorf("--expected-revision must be a positive integer")
-	}
-	if expected != state.Revision {
-		return fmt.Errorf("expected revision %d but current revision is %d", expected, state.Revision)
-	}
-	return nil
 }
 
 func deepResearchStateData(state deepResearchState) map[string]any {

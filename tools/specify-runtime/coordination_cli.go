@@ -284,6 +284,21 @@ func coordinationErrorEnvelope(action string, err error) Envelope {
 	return env
 }
 
+// A failed database compare-and-swap need not know the winning revision.
+// Never invent one, or confuse a changed fence with permission to take over.
+func bindCoordinationRefresh(env *Envelope, err error, show []string) {
+	var conflict *runcontrol.WorkRevisionConflict
+	switch {
+	case errors.As(err, &conflict):
+		bindRevisionConflict(env, conflict.Expected, conflict.Actual, show)
+		env.Data["work_id"] = conflict.WorkID
+	case errors.Is(err, runcontrol.ErrRevisionConflict):
+		bindReadOnlyRefresh(env, "revision-conflict", show)
+	case errors.Is(err, runcontrol.ErrStaleFence):
+		bindReadOnlyRefresh(env, "stale-fence", show)
+	}
+}
+
 func bindRunControlStoreAccess(env *Envelope, err error) bool {
 	if env == nil {
 		return false

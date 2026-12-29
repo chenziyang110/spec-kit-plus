@@ -48,6 +48,33 @@ type implementWorkflowSnapshot struct {
 	ResolutionAction any
 }
 
+// Preserve the exact snapshot that failed the precondition through the shared
+// Tasks/Implement error writer. A re-read must not rebind or reopen anything.
+type taskSnapshotConflict struct {
+	message, root, resource string
+	expected, actual        int
+	show                    []string
+}
+
+func (e *taskSnapshotConflict) Error() string { return e.message }
+
+func taskArtifactQuery(ref string) []string {
+	return []string{"specify-runtime", "artifact", "show", "--path", ref, "--view", "summary", "--format", "json"}
+}
+
+func taskWorkflowConflict(root, featureRef string, expected int, state implementWorkflowSnapshot) error {
+	show := workflowShowArgv(workflowFeature{Rel: featureRef})
+	if !state.Present {
+		// No workflow is legal for this operation (revision zero). Show the
+		// existing package rather than advertising a missing workflow.json.
+		show = taskArtifactQuery(featureRef + "/task-index.json")
+	}
+	return &taskSnapshotConflict{
+		message: fmt.Sprintf("workflow revision is stale: expected %d but current revision is %d", expected, state.Revision),
+		root:    root, resource: "workflow", expected: expected, actual: state.Revision, show: show,
+	}
+}
+
 func runImplementTaskNext(args []string) (map[string]any, error) {
 	root, feature, err := taskControlFeature(args)
 	if err != nil {
@@ -685,7 +712,11 @@ func runImplementTaskReopen(args []string) (map[string]any, error) {
 	}
 	currentTaskRevision := intFromAny(lifecycle["revision"])
 	if currentTaskRevision != expectedTaskRevision {
-		return nil, fmt.Errorf("task revision is stale: expected %d but current revision is %d", expectedTaskRevision, currentTaskRevision)
+		return nil, &taskSnapshotConflict{
+			message: fmt.Sprintf("task revision is stale: expected %d but current revision is %d", expectedTaskRevision, currentTaskRevision),
+			root:    root, resource: "task", expected: expectedTaskRevision, actual: currentTaskRevision,
+			show: taskArtifactQuery(featureRef + "/" + lifecycleRef),
+		}
 	}
 
 	workflow, err := loadImplementWorkflowSnapshot(root, feature)
@@ -693,7 +724,7 @@ func runImplementTaskReopen(args []string) (map[string]any, error) {
 		return nil, err
 	}
 	if workflow.Revision != expectedWorkflowRevision {
-		return nil, fmt.Errorf("workflow revision is stale: expected %d but current revision is %d", expectedWorkflowRevision, workflow.Revision)
+		return nil, taskWorkflowConflict(root, featureRef, expectedWorkflowRevision, workflow)
 	}
 	if workflow.Present && workflow.Stage != "tasks" && workflow.Stage != "implement" {
 		return nil, fmt.Errorf("task-reopen requires workflow stage tasks or implement, found %s", workflow.Stage)

@@ -109,6 +109,9 @@ func TestPRDRecordCLIRejectsStaleDigestAndWholeDocumentPayload(t *testing.T) {
 	if stale.Status != "blocked" || !strings.Contains(fmt.Sprint(stale.Blockers), "changed since inspection") {
 		t.Fatalf("stale digest result = %#v", stale)
 	}
+	if fresh := checkDigestRefresh(t, stale, "prd-scan", "record-list", expected); fresh["file_sha256"] != expected {
+		t.Fatalf("refresh returned wrong record surface: %#v", fresh)
+	}
 
 	wrapper := runPRDRecordCLI(t, projectRoot, []string{
 		"record-upsert", runID,

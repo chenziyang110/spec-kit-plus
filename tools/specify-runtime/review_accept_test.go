@@ -352,7 +352,7 @@ func TestReviewResumeAuditRoutesSnapshotDriftToAutomaticReconciliation(t *testin
 		t.Fatalf("resume-audit exit = %d output = %s", code, out.String())
 	}
 	resumed := readReviewAcceptEnvelope(t, out.Bytes())
-	wantNext := []string{"review", "prepare", "--feature-dir", featureRel, "--expected-revision", "4", "--restart-stale", "--format", "json"}
+	wantNext := []string{"review", "prepare", "--feature-dir", featureRel, "--expected-revision", "4", "--restart-stale", "--format", "json", "--project-root", projectRoot}
 	if !equalStringSlices(resumed.NextArgv[1:], wantNext) {
 		t.Fatalf("resume-audit next argv = %#v, want %#v", resumed.NextArgv, wantNext)
 	}
@@ -381,7 +381,7 @@ func TestReviewValidateRoutesSnapshotDriftToAutomaticReconciliation(t *testing.T
 		t.Fatalf("validate exit = %d output = %s", code, out.String())
 	}
 	validated := readReviewAcceptEnvelope(t, out.Bytes())
-	wantNext := []string{"review", "prepare", "--feature-dir", featureRel, "--expected-revision", "4", "--restart-stale", "--format", "json"}
+	wantNext := []string{"review", "prepare", "--feature-dir", featureRel, "--expected-revision", "4", "--restart-stale", "--format", "json", "--project-root", projectRoot}
 	if len(validated.NextArgv) < 1 || !equalStringSlices(validated.NextArgv[1:], wantNext) {
 		t.Fatalf("validate next argv = %#v, want %#v", validated.NextArgv, wantNext)
 	}
@@ -1290,7 +1290,7 @@ func equalStringSlices(left, right []string) bool {
 
 func newReviewAcceptWorkflowFeature(t *testing.T, featureID string) (string, string, string) {
 	t.Helper()
-	projectRoot := t.TempDir()
+	projectRoot := proactiveTempDir(t)
 	featureRel := filepath.ToSlash(filepath.Join(".specify", "features", featureID))
 	featureDir := filepath.Join(projectRoot, filepath.FromSlash(featureRel))
 	if err := os.MkdirAll(featureDir, 0o755); err != nil {

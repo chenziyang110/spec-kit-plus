@@ -1,6 +1,6 @@
 package main
 
-const tasksRebindUsage = "specify-runtime tasks rebind --feature-dir <feature-dir> --expected-task-index-sha256 <sha256> --expected-workflow-revision <revision> --expected-test-design-handoff-sha256 <sha256> --reason <text> [--task-updates-json <object|@path|->] --format json"
+const tasksRebindUsage = "specify-runtime tasks rebind --feature-dir <feature-dir> --expected-task-index-sha256 <sha256> --expected-workflow-revision <revision> --expected-test-design-handoff-sha256 <sha256> --reason <text> [--task-updates-json <object|@path|->] [--project-root <path>] --format json"
 
 const tasksRebindOutputContract = "On success returns task_count, task_index_sha256, test_design_handoff_sha256, workflow_revision, history_ref, history_sha256, preserved_task_ids, refreshed_ui_task_ids, and the atomic transaction receipt. Successful rebinding preserves prior accepted/deferred evidence; it does not advance workflow state or establish new implementation, Review, or human acceptance evidence."
 

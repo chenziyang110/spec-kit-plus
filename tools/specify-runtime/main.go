@@ -636,10 +636,15 @@ func runWorkflow(args []string, stdout io.Writer) int {
 	case "show":
 		return emit(service.Show(WorkflowShowRequest{FeatureDir: optionValue(args, "--feature-dir", "")}))
 	case "ensure":
+		revision, env, ok := workflowRevisionOption(args, "--expected-revision", false, 0)
+		if !ok {
+			return emit(env)
+		}
 		return emit(service.Ensure(WorkflowEnterRequest{
-			FeatureDir: optionValue(args, "--feature-dir", ""),
-			Command:    optionValue(args, "--command", "specify"),
-			Summary:    optionValue(args, "--summary", ""),
+			ExpectedRevision: revision,
+			FeatureDir:       optionValue(args, "--feature-dir", ""),
+			Command:          optionValue(args, "--command", "specify"),
+			Summary:          optionValue(args, "--summary", ""),
 		}))
 	case "enter":
 		revision, env, ok := workflowRevisionOption(args, "--expected-revision", false, 0)

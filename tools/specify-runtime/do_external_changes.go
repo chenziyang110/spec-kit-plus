@@ -89,7 +89,7 @@ func doResumeExternalChanges(root string, session DoSession, oldDigest string, i
 		return session, fmt.Errorf("external change inspection is stale; submit fresh evidence")
 	}
 	if input.ExpectedRevision != session.Revision {
-		return session, fmt.Errorf("session revision conflict")
+		return session, &doSessionRevisionConflict{input.ExpectedRevision, session.Revision}
 	}
 	if len(session.ExternalChanges) >= 128 {
 		return session, fmt.Errorf("external change inspection limit reached")

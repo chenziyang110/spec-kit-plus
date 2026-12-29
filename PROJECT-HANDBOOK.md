@@ -477,7 +477,10 @@ partial supersession, resolution, semantic diff, and explicit adoption.
   blocked/non-workflow exits without forcing a workflow entry. Existing owner
   verdicts, specialized report contracts and formal human acceptance remain
   authoritative; ordinary questions, progress and internal handoffs do not
-  gain a reporting gate or another artifact.
+  gain a reporting gate or another artifact. Before escalating a recoverable
+  problem, the agent diagnoses, repairs, verifies and resumes the requested
+  work. A `refresh-and-reconcile` response directs the agent to read the
+  current state, not to replay a stale mutation or transfer an approval.
 - **Workflow SKILL invocation boundary**: All `sp-*` and `spx-*` workflow skills
   are user-invoked only (Classic and Advanced respectively). No passive workflow
   router is installed, and natural-language similarity must not select or enter

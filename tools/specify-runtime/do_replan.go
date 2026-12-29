@@ -181,7 +181,7 @@ func doReplan(root string, session DoSession, oldDigest string, input doResumeIn
 		return session, nil
 	}
 	if input.ExpectedRevision != session.Revision {
-		return session, fmt.Errorf("session revision conflict")
+		return session, &doSessionRevisionConflict{input.ExpectedRevision, session.Revision}
 	}
 	if session.KnowledgeStatus != "pending" || session.ExecutionOutcome == "passed" || session.Knowledge != nil {
 		return session, fmt.Errorf("replan requires an unfinished operation awaiting knowledge capture")
@@ -334,7 +334,10 @@ func doReplan(root string, session DoSession, oldDigest string, input doResumeIn
 		}
 	}
 	current, currentDigest, err := loadDoSession(root, session.ID)
-	if err != nil || currentDigest != oldDigest || current.Revision != session.Revision || doDigest(current) != doDigest(session) {
+	if err == nil && current.Revision != session.Revision {
+		return session, &doSessionRevisionConflict{session.Revision, current.Revision}
+	}
+	if err != nil || currentDigest != oldDigest || doDigest(current) != doDigest(session) {
 		return session, fmt.Errorf("session revision conflict before replan scope registration")
 	}
 	session, err = doAdoptRecoveredWorkFence(root, session, input.WorkFence, false)

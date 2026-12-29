@@ -101,7 +101,14 @@ project_cognition_refresh:
 	staleRebuild := slices.Clone(rebuild)
 	staleRebuild[4] = fileContentSHA256(priorIndex)
 	code, blocked = invokeCoordinationCLI(t, staleRebuild[1:]...)
-	_ = requireQuickIndex164Block(t, code, blocked, tampered)
+	refresh := anyStringSlice(blocked["next_argv"])
+	if code != 10 || len(refresh) < 3 || !slices.Equal(refresh, anyStringSlice(blocked["show_argv"])) ||
+		!slices.Equal(refresh[1:3], []string{"artifact", "show"}) || requireObject(t, blocked, "data")["actual_digest"] != fileContentSHA256(tampered) {
+		t.Fatalf("stale rebuild must re-inspect the index, not retry the write: %#v", blocked)
+	}
+	if code, result := proactiveRun(t, refresh[1:]); code != 0 {
+		t.Fatal(result)
+	}
 	if !bytes.Equal(tampered, readQuickIndex164Fixture(t, indexPath)) {
 		t.Fatal("a refused rebuild changed the index")
 	}

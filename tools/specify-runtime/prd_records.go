@@ -83,7 +83,7 @@ func (service prdService) upsertRecord(runID, surfaceName, expectedSHA string, r
 	if err != nil {
 		return nil, err
 	}
-	if err := validatePRDExpectedRecordSHA(expectedSHA, currentRaw); err != nil {
+	if err := service.validatePRDExpectedRecordSHA(runID, surface.Name, expectedSHA, currentRaw); err != nil {
 		return nil, err
 	}
 	if _, wrapped := record[surface.RootKey]; wrapped {
@@ -127,7 +127,7 @@ func (service prdService) removeRecord(runID, surfaceName, recordID, expectedSHA
 	if err != nil {
 		return nil, err
 	}
-	if err := validatePRDExpectedRecordSHA(expectedSHA, currentRaw); err != nil {
+	if err := service.validatePRDExpectedRecordSHA(runID, surface.Name, expectedSHA, currentRaw); err != nil {
 		return nil, err
 	}
 	recordID = strings.TrimSpace(recordID)
@@ -280,14 +280,15 @@ func (service prdService) requirePRDScanRecordMutation(runDir string) error {
 	return nil
 }
 
-func validatePRDExpectedRecordSHA(expected string, currentRaw []byte) error {
+func (service prdService) validatePRDExpectedRecordSHA(runID, surface, expected string, currentRaw []byte) error {
 	expected = strings.ToLower(strings.TrimSpace(expected))
 	if !validArtifactSHA256(expected) {
 		return fmt.Errorf("--expected-sha256 is required and must be a 64-character SHA-256 from prd-scan init, status, record-list, record-show, or the previous mutation")
 	}
 	current := fileContentSHA256(currentRaw)
 	if expected != current {
-		return fmt.Errorf("PRD record artifact changed since inspection: expected %s, current %s", expected, current)
+		return staleDigest(service.projectRoot, fmt.Sprintf("PRD record artifact changed since inspection: expected %s, current %s", expected, current),
+			current, "prd-scan", "record-list", runID, "--surface", surface)
 	}
 	return nil
 }

@@ -82,7 +82,8 @@ func runPlaybook(args []string, stdout io.Writer) int {
 		env.Data["claim_ready"] = false
 		var conflict *playbookRevisionConflict
 		if errors.As(err, &conflict) {
-			env.Data["method_conflict"] = conflict.details()
+			conflict.bind(&env)
+			return writeProjectOwnedEnvelope(stdout, env, root, "playbook")
 		}
 		var inputError *playbookJSONInputError
 		if errors.As(err, &inputError) {

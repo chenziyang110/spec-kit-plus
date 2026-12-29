@@ -160,7 +160,7 @@ func (service *WorkflowService) Ensure(request WorkflowEnterRequest) Envelope {
 		return workflowInvalid("workflow entry stage is invalid", "invalid-entry-stage", fmt.Errorf("entry command must be discussion or specify"))
 	}
 	if request.ExpectedRevision != 0 {
-		return workflowRevisionConflict(feature, request.ExpectedRevision, 0)
+		return service.invalidEntryRevision(feature, request.ExpectedRevision)
 	}
 
 	release, env, ok := service.acquireWorkflowLock(feature)
@@ -232,7 +232,7 @@ func (service *WorkflowService) Enter(request WorkflowEnterRequest) Envelope {
 		return workflowInvalid("workflow entry stage is invalid", "invalid-entry-stage", fmt.Errorf("entry command must be discussion or specify"))
 	}
 	if request.ExpectedRevision != 0 {
-		return workflowRevisionConflict(feature, request.ExpectedRevision, 0)
+		return service.invalidEntryRevision(feature, request.ExpectedRevision)
 	}
 
 	release, env, ok := service.acquireWorkflowLock(feature)
@@ -1231,22 +1231,29 @@ func workflowError(summary string, err error) Envelope {
 	return env
 }
 
-func workflowRevisionConflict(feature workflowFeature, expected, actual int) Envelope {
-	env := workflowBlocked("workflow revision is stale", "revision-conflict", fmt.Sprintf("expected revision %d but current revision is %d", expected, actual))
+func (service *WorkflowService) invalidEntryRevision(feature workflowFeature, expected int) Envelope {
+	state, err := service.readState(feature)
+	if err != nil && !os.IsNotExist(err) {
+		return service.stateReadFailure(feature, err)
+	}
+	env := workflowBlocked("workflow entry requires revision zero", "invalid-entry-revision", "Use revision zero only for entry. Reuse existing work instead of resetting it.")
 	env.Data["expected_revision"] = expected
-	env.Data["actual_revision"] = actual
-	env.ShowArgv = workflowShowArgv(feature)
+	env.Data["required_expected_revision"] = 0
+	if err == nil {
+		addWorkflowStateData(&env, state)
+		bindReadOnlyRefresh(&env, "invalid-entry-revision", workflowShowArgv(feature))
+		env.Data["actual_revision"] = state.Revision
+	}
 	return env
 }
 
 func workflowRevisionConflictWithState(feature workflowFeature, expected int, state workflowState) Envelope {
-	env := workflowRevisionConflict(feature, expected, state.Revision)
+	env := workflowBlocked("workflow revision is stale", "revision-conflict", fmt.Sprintf("expected revision %d but current revision is %d", expected, state.Revision))
+	bindRevisionConflict(&env, expected, state.Revision, workflowShowArgv(feature))
 	addWorkflowStateData(&env, state)
-	env.Data["error_code"] = "revision-conflict"
 	if state.Status == "blocked" && state.Blocker != nil {
 		env.Blockers = []any{cloneMap(state.Blocker)}
 		env.Data["resolution_action"] = workflowResolutionAction(feature, state.Revision)
-		env.NextArgv = []string{}
 	}
 	return env
 }

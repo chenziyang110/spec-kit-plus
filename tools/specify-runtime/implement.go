@@ -2060,6 +2060,16 @@ func writeImplementPayload(stdout io.Writer, payload map[string]any, err error, 
 		env := NewEnvelope("blocked", err.Error())
 		env.Data = map[string]any{"status": "blocked", "errors": []any{err.Error()}}
 		env.Blockers = append(env.Blockers, err.Error())
+		var stale *taskSnapshotConflict
+		if errors.As(err, &stale) {
+			env.Data["resource"] = stale.resource
+			if stale.resource == "task" || stale.resource == "workflow" {
+				bindRevisionConflict(&env, stale.expected, stale.actual, stale.show)
+			} else {
+				bindReadOnlyRefresh(&env, "digest-conflict", stale.show)
+			}
+			return writeProjectOwnedEnvelope(stdout, env, stale.root, "workflow", "artifact")
+		}
 		var scopeErr *implementResultScopeError
 		if errors.As(err, &scopeErr) {
 			env.Data["error_code"] = "implementation_scope_amendment_required"

@@ -144,5 +144,9 @@ def test_conclusion_rule_covers_four_elements_without_new_gate(conclusion: str) 
     ):
         assert f"**{label}**" in conclusion
     assert "ongoing questions or discussion" in conclusion
+    assert "resume the original task" in conclusion
+    assert "refresh-and-reconcile" in conclusion
+    assert "reuse completed work" in conclusion
+    assert "repeat an uncertain side effect" in conclusion
     assert "internal child-workflow handoffs" in conclusion
     assert "not a new report file, task, validation step, approval, or authority" in conclusion

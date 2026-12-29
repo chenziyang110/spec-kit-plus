@@ -820,8 +820,22 @@ func matchesFeatureArtifactSuffix(path, suffix string) bool {
 	return len(parts) == 2 && parts[0] != "" && parts[1] == suffix
 }
 
+// Older projects still resolve workflow features under .specify/specs.
+// Expose only the read-only task snapshots used by conflict recovery there.
+func isLegacyTaskSnapshot(path string) bool {
+	if !strings.HasPrefix(path, ".specify/specs/") {
+		return false
+	}
+	rel := featureWorkspaceRelative(strings.TrimPrefix(path, ".specify/"))
+	return rel == "task-index.json" || rel == "test-design/handoff-to-tasks.json" ||
+		(strings.HasPrefix(rel, "implementation-review/tasks/") && strings.HasSuffix(rel, ".json"))
+}
+
 func LookupArtifactType(canonicalPath string) (ArtifactTypeMetadata, bool) {
 	normalized := filepath.ToSlash(filepath.Clean(filepath.FromSlash(strings.TrimSpace(canonicalPath))))
+	if isLegacyTaskSnapshot(normalized) {
+		normalized = strings.TrimPrefix(normalized, ".specify/")
+	}
 	for _, pattern := range artifactTypePatterns {
 		if pattern.match(normalized) {
 			return artifactMetadataWithGenericDelete(pattern.metadata), true

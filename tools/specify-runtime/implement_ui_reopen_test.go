@@ -160,6 +160,12 @@ func TestImplementTaskReopenRecoversUIOnlyFailureAfterResultMerge(t *testing.T) 
 				if exit == 0 || !strings.Contains(rejected.Summary, stale.wantError) {
 					t.Fatalf("stale reopen should block: exit=%d env=%#v", exit, rejected)
 				}
+				if rejected.Data["error_code"] != "revision-conflict" || len(rejected.NextArgv) < 3 || rejected.NextArgv[2] != "show" {
+					t.Fatalf("no read-only reopen refresh: %#v", rejected)
+				}
+				if code, shown := runTaskRuntimeCommand(t, rejected.NextArgv[1:]); code != 0 {
+					t.Fatalf("reopen refresh failed: %#v", shown)
+				}
 				assertSnapshot("stale reopen", beforeState)
 			}
 

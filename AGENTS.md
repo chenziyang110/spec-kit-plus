@@ -210,13 +210,40 @@ Load the UI reference before editing any part of their artifact/evidence chain.
   Preserve exact task-local contracts, complete source-continuity denominators,
   typed evidence, and the real-entrypoint repair/recapture loop before acceptance.
 
+## Design for Agents and People
+
+Design for the consumer of each step, not the tool that produced it. Derive
+agent and human views from the same authoritative state and evidence. Never
+turn a proposed action into a completed one or Review approval into human Accept.
+
+- **For agents** (runtime APIs, skills, manifests, worker handoffs): keep only
+  what the next step needs, including required IDs, versions, hashes and
+  evidence. Use stable, structured status and error codes. Identify the failing
+  field or resource, cause and missing prerequisite. When safe, return exact
+  project-bound `next_argv` or `show_argv` for an existing target. Never require
+  parsing prose, guessing flags or repeating unchanged work.
+- **For people** (operator CLI, approvals, reports, replies): lead with the
+  result or decision in the user's language. Explain impact, what was verified,
+  gaps and the next action. For a choice, give the recommendation and tradeoff.
+  Keep simple answers short. Show raw JSON, hashes or detailed logs only when
+  needed or requested; redact secrets. Verify operator-facing `specify` commands
+  against `specify --help`; never invent commands such as `specify create-feature`.
+- **At the boundary**: agents handle safe, authorized recovery. Ask people only
+  for decisions, evidence or permissions that require them, not to reconstruct
+  internal state. Diagnose, repair, verify and resume the original request.
+  On conflicts, read current state, reuse completed work and retry only what
+  remains safe and necessary. Never replay an uncertain side effect or carry
+  an approval over to changed content.
+- **Review changed surfaces** on success and on a relevant blocked path: can
+  the agent continue or identify the blocker without guessing? Can the person
+  understand the outcome and what, if anything, they must do without reading
+  a trace? Use existing checks, not a new report or approval step.
+
 ## Prompt and Output Maintenance
 
-- Keep agent-facing runtime output, manifests, temporary artifacts, and handoffs
-  as short as practical without reducing correctness or safety. Include only
-  data the next step needs; omit duplicate prose and optional metadata. Preserve
-  hashes, versions, evidence, and other fields required by an active contract.
-  Expanded diagnostics belong behind debug/verbose/explain or human-facing modes.
+- Omit duplicate prose and optional metadata from agent-facing output and
+  temporary artifacts. Keep expanded diagnostics behind debug/verbose/explain
+  without hiding actionable errors or required evidence.
 - Prefer deterministic scripts, CLI helpers, or templates/renderers for stable
   schemas, repeated boilerplate, compatibility filenames, managed blocks, and
   cross-integration copies. Prompts explain when/why; code owns the exact shape.

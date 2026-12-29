@@ -230,6 +230,22 @@ func TestTasksRebindRejectsUnsafeInputsWithoutChangingHistory(t *testing.T) {
 			if exit == 0 || !strings.Contains(env.Summary+fmt.Sprint(env.Blockers), test.want) {
 				t.Fatalf("expected %q rejection: exit=%d env=%#v", test.want, exit, env)
 			}
+			if test.name == "stale_workflow" {
+				if env.Data["error_code"] != "revision-conflict" || len(env.NextArgv) < 3 || env.NextArgv[1] != "workflow" || env.NextArgv[2] != "show" {
+					t.Fatalf("stale workflow has no usable refresh: %+v", env)
+				}
+				if code, shown := runTaskRuntimeCommand(t, env.NextArgv[1:]); code != 0 || intFromAny(shown.Data["revision"]) != 7 {
+					t.Fatalf("workflow refresh: %+v", shown)
+				}
+			}
+			if test.name == "stale_index" || test.name == "stale_producer" {
+				if env.Data["error_code"] != "digest-conflict" || len(env.NextArgv) < 3 || env.NextArgv[1] != "artifact" || env.NextArgv[2] != "show" {
+					t.Fatalf("expected a read-only artifact refresh: %+v", env)
+				}
+				if code, shown := runTaskRuntimeCommand(t, env.NextArgv[1:]); code != 0 {
+					t.Fatalf("artifact refresh: %+v", shown)
+				}
+			}
 			if !reflect.DeepEqual(before, snapshotTaskRebindOutputs(t, fixture)) {
 				t.Fatal("rejected rebind changed package, lifecycle or audit outputs")
 			}

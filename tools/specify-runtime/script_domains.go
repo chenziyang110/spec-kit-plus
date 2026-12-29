@@ -350,6 +350,22 @@ func runPRDBuild(args []string, stdout io.Writer) int {
 	return writeEnvelope(stdout, env)
 }
 
+type digestConflict struct {
+	message, actual string
+	show            []string
+}
+
+func (e *digestConflict) Error() string { return e.message }
+
+func staleDigest(projectRoot, message, actual string, query ...string) error {
+	root, err := absProjectRoot(projectRoot)
+	if err != nil {
+		return err
+	}
+	show := append([]string{"specify-runtime"}, query...)
+	return &digestConflict{message, actual, append(show, "--project-root", root, "--format", "json")}
+}
+
 func scriptDomainError(domain string, err error) Envelope {
 	status := "blocked"
 	code := domain + "-state-error"
@@ -370,6 +386,11 @@ func scriptDomainError(domain string, err error) Envelope {
 	env := NewEnvelope(status, message)
 	env.Blockers = append(env.Blockers, err.Error())
 	env.Data["error_code"] = code
+	var conflict *digestConflict
+	if errors.As(err, &conflict) {
+		bindReadOnlyRefresh(&env, "digest-conflict", conflict.show)
+		env.Data["actual_digest"] = conflict.actual
+	}
 	bindRunControlStoreAccess(&env, err)
 	return env
 }
@@ -3096,7 +3117,8 @@ func (service discussionService) confirmHandoff(slug, reviewDigest string) (map[
 		return nil, fmt.Errorf("discussion handoff draft is not reviewable: %s", strings.Join(anyStrings(validation["error_codes"]), ", "))
 	}
 	if validation["review_digest"] != expected {
-		return nil, fmt.Errorf("review digest does not match the current handoff revision")
+		return nil, staleDigest(service.projectRoot, "review digest does not match the current handoff revision",
+			stringValue(validation["review_digest"]), "discussion", "validate-handoff", slug, "--mode", "draft")
 	}
 	workspace, jsonPath, err := service.handoffPaths(slug)
 	if err != nil {

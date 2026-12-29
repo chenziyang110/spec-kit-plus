@@ -498,7 +498,7 @@ func registeredArtifactPath(requestedPath string) (string, error) {
 			break
 		}
 	}
-	if !allowedRoot {
+	if !allowedRoot && !isLegacyTaskSnapshot(normalized) {
 		return "", fmt.Errorf("artifact path %q is outside registered workflow roots", normalized)
 	}
 	basename := filepath.Base(normalized)
