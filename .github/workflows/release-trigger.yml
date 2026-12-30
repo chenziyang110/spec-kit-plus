@@ -10,17 +10,18 @@ on:
 
 jobs:
   bump-version:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       actions: write
       contents: write
-      pull-requests: write
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
         with:
           fetch-depth: 0
-          token: ${{ secrets.RELEASE_PAT || secrets.GITHUB_TOKEN }}
+          # Push with GITHUB_TOKEN: only the explicit dispatch should publish.
+          token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Configure Git
         run: |
@@ -156,37 +157,13 @@ jobs:
             echo "Bumped to dev version $NEXT_DEV"
           fi
 
-      - name: Open pull request
-        id: open_pr
-        continue-on-error: true
-        env:
-          GITHUB_TOKEN: ${{ secrets.RELEASE_PAT || secrets.GITHUB_TOKEN }}
-        run: |
-          gh pr create \
-            --base main \
-            --head "${{ env.branch }}" \
-            --title "chore: release ${{ steps.version.outputs.version }}, begin ${{ steps.dev_version.outputs.dev_version }} development" \
-            --body "Automated release of ${{ steps.version.outputs.version }}.
-
-          This PR was created by the Release Trigger workflow. The git tag \`${{ steps.version.outputs.tag }}\` has already been pushed and the release artifacts are being built.
-
-          Merging this PR will set \`main\` to \`${{ steps.dev_version.outputs.dev_version }}\` so that development installs are clearly marked as pre-release."
-
       - name: Trigger release workflow
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh workflow run release.yml --ref main -f tag="${{ steps.version.outputs.tag }}"
-
-      - name: Report pull request creation failure
-        if: steps.open_pr.outcome == 'failure'
-        run: |
-          echo "::warning::Could not create release PR. The release tag was pushed and release workflow was triggered. Create a PR manually from ${{ env.branch }} to main."
+          gh workflow run release.yml --ref main -f tag="${{ steps.version.outputs.tag }}" -F backmerge=true
 
       - name: Summary
         run: |
-          echo "✅ Version bumped to ${{ steps.version.outputs.version }}"
-          echo "✅ Tag ${{ steps.version.outputs.tag }} created and pushed"
-          echo "✅ Dev version set to ${{ steps.dev_version.outputs.dev_version }}"
-          echo "✅ PR opened to merge version bump into main"
-          echo "🚀 Release workflow is building artifacts from the tag"
+          echo "Created ${{ steps.version.outputs.tag }} and prepared ${{ env.branch }} at ${{ steps.dev_version.outputs.dev_version }}."
+          echo "Release workflow is building artifacts from the tag. Version PR and merge follow successful publication."

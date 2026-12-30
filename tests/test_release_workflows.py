@@ -292,22 +292,49 @@ def test_runtime_installers_require_artifact_and_workflow_capabilities() -> None
     assert "Downloaded binary has invalid release provenance" in powershell
 
 
-def test_release_trigger_has_token_fallback_and_dispatches_release_workflow():
+def test_release_trigger_uses_builtin_token_and_dispatches_release_once():
     content = (ROOT / ".github" / "workflows" / "release-trigger.yml").read_text(
         encoding="utf-8"
     )
 
     assert "actions: write" in content
-    assert "${{ secrets.RELEASE_PAT || secrets.GITHUB_TOKEN }}" in content
-    assert "continue-on-error: true" in content
+    assert "token: ${{ secrets.GITHUB_TOKEN }}" in content
+    assert "RELEASE_PAT" not in content
+    assert "continue-on-error" not in content
+    assert "pull-requests: write" not in content
+    assert "gh pr create" not in content
     assert (
         'gh workflow run release.yml --ref main -f tag="${{ steps.version.outputs.tag }}"'
         in content
     )
-    assert "release artifacts are being built" in content
+    assert "-F backmerge=true" in content
     assert "Release workflow is building artifacts from the tag" in content
     assert "release completed" not in content.lower()
-    assert "Create a PR manually from ${{ env.branch }} to main" in content
+    assert "PR opened" not in content
+
+
+def test_release_backmerge_only_after_publication():
+    import yaml
+
+    workflows = ROOT / ".github/workflows"
+    publisher = yaml.safe_load((workflows / "release.yml").read_text(encoding="utf-8"))
+    call = publisher["jobs"]["backmerge"]
+    assert set(call["needs"]) == {"critical-regressions", "release"}
+    assert "inputs.backmerge" in call["if"] and "always()" not in call["if"]
+    assert call["uses"] == "./.github/workflows/release-backmerge.yml"
+    assert call["with"]["tested_revision"] == "${{ needs.critical-regressions.outputs.source_revision }}"
+    text = (workflows / "release-backmerge.yml").read_text(encoding="utf-8")
+    jobs = yaml.safe_load(text)["jobs"]
+    assert jobs["verify"]["permissions"] == {"contents": "read"}
+    assert jobs["merge"]["needs"] == "verify"
+    assert "PUBLIC_RELEASES_TOKEN" not in text
+    assert ".prerelease == false" in text and ".draft == false" in text
+    assert "actions/checkout" not in str(jobs["merge"])
+    assert "--mode check" in text and "--mode ensure-release" not in text
+    assert "complete == true" in text and "refs/heads/main" in text
+    assert '.head.repo.full_name' in text and '.base.ref' in text
+    assert 'sha="$HEAD_SHA"' in text and 'merge_method=merge' in text
+    assert "--admin" not in text and "--approve" not in text
 
 
 def test_runtime_attach_workflow_remains_fallback_only():

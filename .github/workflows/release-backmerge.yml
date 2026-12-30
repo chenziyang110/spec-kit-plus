@@ -1,0 +1,111 @@
+name: Sync release branch
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        required: true
+        type: string
+      tested_revision:
+        required: true
+        type: string
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Already published tag to reconcile, e.g. v0.8.21'
+        required: true
+        type: string
+
+permissions: {}
+concurrency:
+  group: sync-release-${{ inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      head: ${{ steps.plan.outputs.head }}
+      revision: ${{ steps.plan.outputs.revision }}
+      dev: ${{ steps.plan.outputs.dev }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - id: plan
+        name: Verify both version-only commits against main and the tag
+        env:
+          TAG: ${{ inputs.tag }}
+          TESTED_REVISION: ${{ inputs.tested_revision }}
+        run: python3 scripts/check-release-branch.py
+
+      - name: Verify the public release and recheck assets on manual recovery
+        if: steps.plan.outputs.head != ''
+        shell: bash
+        env:
+          TAG: ${{ inputs.tag }}
+          REVISION: ${{ steps.plan.outputs.revision }}
+          TESTED_REVISION: ${{ inputs.tested_revision }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          repo=chenziyang110/spec-kit-plus-releases
+          gh api "repos/$repo/releases/tags/$TAG" |
+            jq -e --arg tag "$TAG" '.tag_name == $tag and .draft == false and .prerelease == false'
+          # A manual repair has no successful publisher job to depend on.
+          if [[ -n "$TESTED_REVISION" ]]; then exit 0; fi
+          python3 scripts/publish-runtime-release.py \
+            --target-repo "$repo" --tag "$TAG" --source-revision "$REVISION" \
+            --assets-dir "$RUNNER_TEMP" --token-env GH_TOKEN --mode check |
+            jq -e '.complete == true'
+
+  merge:
+    needs: verify
+    if: needs.verify.outputs.head != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Open or reuse the exact version PR and merge without bypassing protections
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          REVISION: ${{ needs.verify.outputs.revision }}
+          HEAD_SHA: ${{ needs.verify.outputs.head }}
+          DEV: ${{ needs.verify.outputs.dev }}
+        run: |
+          repo="$GITHUB_REPOSITORY"
+          branch="chore/release-$TAG"
+          api="repos/$repo"
+          test "$(gh api "$api/commits/$branch" --jq .sha)" = "$HEAD_SHA"
+          test "$(gh api "$api/commits/$TAG" --jq .sha)" = "$REVISION"
+          test "$(gh api "$api/commits/main" --jq .sha)" = "$GITHUB_SHA"
+
+          number=$(gh api -X GET "$api/pulls" -f state=all -f base=main \
+            -f head="$GITHUB_REPOSITORY_OWNER:$branch" --jq '.[0].number // empty')
+          if [[ -z "$number" ]]; then
+            number=$(gh api "$api/pulls" -f base=main -f head="$branch" \
+              -f title="chore: sync $TAG and begin $DEV development" \
+              -f body="Published $TAG. Both version-only commits were verified against $REVISION." \
+              --jq .number)
+          fi
+          echo "https://github.com/$repo/pull/$number" | tee -a "$GITHUB_STEP_SUMMARY"
+          for attempt in 1 2 3 4 5; do
+            pr=$(gh api "$api/pulls/$number")
+            jq -e --arg repo "$repo" --arg branch "$branch" --arg sha "$HEAD_SHA" --arg base "$GITHUB_SHA" '
+              .state == "open" and .draft == false and .user.login == "github-actions[bot]" and
+              .base.repo.full_name == $repo and .base.ref == "main" and .base.sha == $base and
+              .head.repo.full_name == $repo and .head.ref == $branch and .head.sha == $sha
+            ' <<< "$pr"
+            if jq -e '.mergeable != null' <<< "$pr" >/dev/null; then break; fi
+            sleep 2
+          done
+          jq -e '.mergeable == true' <<< "$pr"
+          gh api --method PUT "$api/pulls/$number/merge" -f sha="$HEAD_SHA" -f merge_method=merge |
+            jq -e '.merged == true'

@@ -32,7 +32,9 @@ Both `.github/workflows/release.yml` and
 `.github/workflows/release-specify-runtime.yml` publish through
 `scripts/publish-runtime-release.py`. The source repository's normal
 `GITHUB_TOKEN` cannot publish to another repository. Keep the existing
-`release-trigger.yml` source tag/version workflow in the private repository.
+`release-trigger.yml` source tag/version workflow in the source repository.
+After publication it requests a [verified version PR and merge](../.github/workflows/RELEASE-PROCESS.md#sync-release-branch)
+using only the source workflow token, not the public publishing credential.
 
 ## Configure automated publication
 

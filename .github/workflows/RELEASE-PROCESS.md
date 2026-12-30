@@ -4,10 +4,11 @@ This document describes the automated release process for Spec Kit Plus.
 
 ## Overview
 
-The release process is split into two workflows to ensure version consistency:
+Run **Release Trigger** on `main` once. Three workflows handle the rest:
 
 1. **Release Trigger Workflow** (`release-trigger.yml`) - Manages versioning and triggers release
 2. **Release Workflow** (`release.yml`) - Builds and publishes public runtime artifacts
+3. **Sync release branch** (`release-backmerge.yml`) - Verifies and merges the version PR after publication
 
 This separation ensures that git tags always point to commits with the correct version in `pyproject.toml`.
 
@@ -17,7 +18,8 @@ This separation ensures that git tags always point to commits with the correct v
 
 ### How CHANGELOG.md Works
 
-The CHANGELOG is **automatically generated** from your git commit messages:
+If a root `CHANGELOG.md` exists, it is generated from your git commit messages.
+Changes beyond the version field require manual review and are not auto-merged.
 
 1. **During Development**: Write clear, descriptive commit messages:
    ```bash
@@ -59,11 +61,10 @@ docs: document dual-catalog system for extensions (#1689)
 The workflow will:
 - Auto-increment the patch version (e.g., `0.1.10` → `0.1.11`)
 - Update `pyproject.toml`
-- Update `CHANGELOG.md` by adding a new section for the release based on commits since the last tag
+- Update `CHANGELOG.md` if present
 - Commit changes to a `chore/release-vX.Y.Z` branch
 - Create and push the git tag from that branch
-- Open a PR to merge the version bump into `main`
-- Trigger the release workflow automatically via the tag push
+- Commit the next development version and dispatch the release with automatic PR sync
 
 ### Option 2: Manual Version (For major/minor bumps)
 
@@ -75,11 +76,10 @@ The workflow will:
 The workflow will:
 - Use your specified version
 - Update `pyproject.toml`
-- Update `CHANGELOG.md` by adding a new section for the release based on commits since the last tag
+- Update `CHANGELOG.md` if present
 - Commit changes to a `chore/release-vX.Y.Z` branch
 - Create and push the git tag from that branch
-- Open a PR to merge the version bump into `main`
-- Trigger the release workflow automatically via the tag push
+- Commit the next development version and dispatch the release with automatic PR sync
 
 ## What Happens Next
 
@@ -87,13 +87,11 @@ Once the release trigger workflow completes:
 
 1. A `chore/release-vX.Y.Z` branch is pushed with the version bump commit
 2. The git tag is pushed, pointing to that commit
-3. The **Release Workflow** is automatically triggered by the tag push
+3. The branch moves to the next patch's `.dev0` and **Create Release** is explicitly dispatched with `backmerge=true`. Only the built-in token pushes the tag to avoid a second publish run.
 4. The tagged source passes a bounded critical contract suite on Linux, Windows and macOS (shared install/upgrade, native hook, JSON, Do, mutation admission and recovery). Both public publishers require this check before publishing missing or invalid assets. Full CI remains separate.
 5. The unified runtime is cross-compiled for the five supported platforms
 6. `scripts/publish-runtime-release.py` verifies provenance and publishes the five binaries plus `SHA256SUMS` to `chenziyang110/spec-kit-plus-releases`
-7. A PR is opened to merge the version bump branch into `main`
-
-> **Note**: Merge the auto-opened PR after the release is published to keep `main` in sync.
+7. After successful publication, **Sync release branch** checks the tested tag and both version-only commits, then opens or reuses the bot PR and merges it into `main` with a merge commit. This keeps the tag reachable from `main`.
 
 ## Workflow Details
 
@@ -103,7 +101,7 @@ Once the release trigger workflow completes:
 
 **Trigger**: Manual (`workflow_dispatch`)
 
-**Permissions Required**: source-repository `contents: read` plus the `PUBLIC_RELEASES_TOKEN` secret with release-write access to `chenziyang110/spec-kit-plus-releases`
+**Permissions Required**: `contents: write` and `actions: write` in the source repository.
 
 **Steps**:
 1. Checkout repository
@@ -111,18 +109,18 @@ Once the release trigger workflow completes:
 3. Check if tag already exists (prevents duplicates)
 4. Create `chore/release-vX.Y.Z` branch
 5. Update `pyproject.toml`
-6. Update `CHANGELOG.md` from git commits
+6. Update `CHANGELOG.md` from git commits if present
 7. Commit changes
 8. Push branch and tag
-9. Open PR to merge version bump into `main`
+9. Push the development version and dispatch **Create Release** on `main`
 
 ### Release Workflow
 
 **File**: `.github/workflows/release.yml`
 
-**Trigger**: Tag push (`v*`)
+**Trigger**: Explicit dispatch from **Release Trigger**, standalone dispatch or direct tag push (`v*`). Standalone runs do not request a backmerge by default.
 
-**Permissions Required**: `contents: write`
+**Permissions Required**: The publisher uses source `contents: read` and `PUBLIC_RELEASES_TOKEN` for the separate public releases repository. This secret is not passed to PR sync.
 
 **Steps**:
 1. Checkout repository at tag
@@ -131,6 +129,27 @@ Once the release trigger workflow completes:
 4. Cross-compile the unified `specify-runtime` binary for Linux amd64/arm64, macOS amd64/arm64, and Windows amd64
 5. Verify embedded version, source revision, protocol, command/capability smoke checks, and SHA-256 checksums
 6. Idempotently create or repair the public runtime release with exactly those five binaries and `SHA256SUMS`
+
+### Sync release branch
+
+In the source repository under **Settings → Actions → General → Workflow permissions**,
+keep the read-only default and enable **Allow GitHub Actions to create and approve pull requests**.
+Only the merge job requests `contents: write` and `pull-requests: write`. It does not
+approve reviews, bypass branch rules or execute code from the release branch.
+It requires the exact verified head SHA, the same repository, a bot-authored PR
+and only the release and next-development version edits to `pyproject.toml`.
+
+For a published release with a missing PR or a failed merge, run only the sync
+workflow from the source repository (replace the example tag):
+
+```bash
+gh workflow run release-backmerge.yml --ref main -f tag=v0.8.21
+```
+
+Recovery rechecks the public artifacts and source revision without republishing.
+If the release branch is already merged, it makes no change. If a branch has
+unexpected commits, the version drifted, or repository rules prevent the merge,
+review the difference or complete the required checks before retrying.
 
 ## Version Constraints
 
@@ -186,9 +205,9 @@ If the release workflow reports `Missing required publishing credential in PUBLI
 
 ### Version Mismatch
 
-If `pyproject.toml` doesn't match the latest tag:
-- Run the release trigger workflow to sync versions
-- Or manually update `pyproject.toml` and push changes before running the release trigger
+The tag contains the released version. After sync, `main` should contain the
+**next** patch with a `.dev0` suffix. Use **Sync release branch** above to
+recover a missing merge; do not issue a second release just to update `main`.
 
 ## Legacy Behavior (Pre-v0.1.10)
 

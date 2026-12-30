@@ -10,6 +10,10 @@ on:
         description: 'Tag to release, for example v0.5.1'
         required: true
         type: string
+      backmerge:
+        description: 'Sync the version branch created by Release Trigger after publication'
+        type: boolean
+        default: false
 
 # Public releases contain only the five prebuilt specify-runtime binaries and
 # SHA256SUMS; source code and Git history remain in the private repository.
@@ -51,9 +55,11 @@ jobs:
 
       - name: Extract version from tag
         id: version
+        env:
+          REQUESTED_TAG: ${{ inputs.tag }}
         run: |
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            VERSION="${{ inputs.tag }}"
+            VERSION="$REQUESTED_TAG"
           else
             VERSION=${GITHUB_REF#refs/tags/}
           fi
@@ -228,3 +234,14 @@ jobs:
             --mode ensure-release
         env:
           PUBLIC_RELEASES_TOKEN: ${{ secrets.PUBLIC_RELEASES_TOKEN }}
+
+  backmerge:
+    needs: [critical-regressions, release]
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.backmerge
+    permissions:
+      contents: write
+      pull-requests: write
+    uses: ./.github/workflows/release-backmerge.yml
+    with:
+      tag: ${{ inputs.tag }}
+      tested_revision: ${{ needs.critical-regressions.outputs.source_revision }}
