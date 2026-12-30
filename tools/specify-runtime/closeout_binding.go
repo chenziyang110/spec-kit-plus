@@ -285,7 +285,7 @@ func closeoutBindingNative(root, workflow, scope, workID string) (closeoutBindin
 		}
 		binding.OwnedDelta, err = runcontrol.InspectWorkspaceDelta(ctx, root, activity.BaselineJSON)
 	} else {
-		if workflow != "sp-do" && !strings.HasPrefix(work.TaskRef, strings.TrimPrefix(workflow, "sp-")+":") {
+		if workflow != "sp-do" && workflow != "sp-e2e" && !strings.HasPrefix(work.TaskRef, strings.TrimPrefix(workflow, "sp-")+":") {
 			return binding, fmt.Errorf("Work task_ref does not identify the exact workflow owner")
 		}
 		binding.OwnedDelta, err = runcontrol.InspectWorkspaceChanges(ctx, root)
@@ -317,14 +317,11 @@ func closeoutBindingNative(root, workflow, scope, workID string) (closeoutBindin
 			}
 		}
 		if workflow == "sp-e2e" {
-			task := strings.TrimPrefix(work.TaskRef, "e2e:")
-			parts := strings.SplitN(task, "#", 2)
-			if scope != ".planning/e2e/"+parts[0] {
-				return binding, fmt.Errorf("E2E binding scope differs from native run owner")
+			item, ownerErr := e2eCloseoutWorkItem(root, scope, work, intents)
+			if ownerErr != nil {
+				return binding, ownerErr
 			}
-			if len(parts) == 2 {
-				binding.ItemID = parts[1]
-			}
+			binding.ItemID = item
 		}
 	}
 	if err != nil {
@@ -332,6 +329,12 @@ func closeoutBindingNative(root, workflow, scope, workID string) (closeoutBindin
 	}
 	legacyWildcardScope := []string{}
 	for _, intent := range intents {
+		// The exact same E2E state directory is control-plane metadata even if
+		// a Windows Work claim used a case alias of its canonical path.
+		if workflow == "sp-e2e" && (e2eWorkPathKey(intent.Path) == e2eWorkPathKey(scope) ||
+			strings.HasPrefix(e2eWorkPathKey(intent.Path), e2eWorkPathKey(scope)+"/")) {
+			continue
+		}
 		if intent.Confidence == runcontrol.IntentConfirmed && (intent.Status == runcontrol.WriteIntentActive || intent.Status == runcontrol.WriteIntentReleased) &&
 			closeoutBindingProductPath(intent.Path, scope) && !(workflow == "sp-quick" && isQuickDerivedIndex(intent.Path, scope)) {
 			// Older or manual Work may have stored a wildcard literally. Only
@@ -1102,6 +1105,8 @@ func runCognitionCloseoutBindingCLIWithInput(args []string, stdin io.Reader, std
 		env.Data["usage"] = "specify-runtime cognition closeout binding <begin|seal|check> --workflow <sp-*> --scope-dir <exact> --input-json <object|-> [--project-root <path>] --format json"
 		env.Data["ordering"] = "begin after edits and accepted joins, before fresh verification; seal observations against the unchanged basis; apply --binding-id <id>; owning terminal gate checks the current proof"
 		env.Data["evidence_limit"] = "runtime records observations and version consistency; it does not execute agent tools, authenticate agent identity or establish independent semantic truth"
+		env.Data["e2e_work_owner"] = "work begin --task-ref e2e:<run-id> --agent-id <recorded-leader-id> with the exact .planning/e2e/<run-id> and retained asset write claims; an existing legacy Work may use its exact confirmed run claim and recorded leader instead"
+		env.Data["e2e_verification"] = "seal fresh passing checks of retained test assets; keep failed execution observations in E2E evidence and use result=recorded for that trace audit in closeout apply, alongside passing asset validation"
 		return writeEnvelope(stdout, env)
 	}
 	workflow, err := normalizeMutationWorkflowID(optionValue(args, "--workflow", ""))
@@ -1189,6 +1194,12 @@ func runCognitionCloseoutBindingCLIWithInput(args []string, stdin io.Reader, std
 		env.Data["error"] = err.Error()
 		env.Data["strong_proof"] = false
 		env.Data["recovery"] = "repair the native owner/current source, begin a new binding before verification, seal fresh observations, and retry the existing workflow terminal owner"
+		if workflow == "sp-e2e" && args[0] == "begin" {
+			env.Data["work_task_ref"] = "e2e:" + filepath.Base(filepath.FromSlash(scope))
+			env.Data["work_scope_dir"] = scope
+			env.Data["work_owner_recovery"] = "inspect the existing owner; a legacy Work is supported only with the exact confirmed run claim and recorded E2E leader. Never retarget another run or create a replacement to bypass an ownership hold."
+			env.ShowArgv = []string{"specify-runtime", "board", "show", "--project-root", paths.Root, "--format", "json"}
+		}
 		return writeEnvelope(stdout, env)
 	}
 	env := NewEnvelope("ok", "exact closeout binding recorded or checked")
@@ -1238,6 +1249,10 @@ func addCloseoutBindingPlan(payload map[string]any, args []string) {
 		return
 	}
 	view, err := runcontrol.OpenViewForRepository(context.Background(), paths.Root)
+	if workflow == "sp-e2e" {
+		payload["work_task_ref"] = "e2e:" + filepath.Base(filepath.FromSlash(scope))
+		payload["work_scope_dir"] = scope
+	}
 	if err != nil {
 		payload["binding_status"] = "native_work_required"
 		return

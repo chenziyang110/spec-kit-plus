@@ -300,7 +300,8 @@ fill returned agent-owned fields, and execute
 structured `apply_argv` **before** `implement closeout` / `workflow complete-stage`
 (runtime hard gate). Shared apply owns update, validation, eligible finalization,
 and the unique durable receipt; do not stamp a second receipt. An already
-persisted intent must follow returned inspect/repair/replay actions; an input
+persisted intent must follow returned inspect/repair/replay actions or guarded
+quarantine when offered; an input
 failure requires truthful input repair, not dirty fallback. Only when no
 trustworthy intent can be formed may mark-dirty use a standalone dirty receipt.
 Once the receipt allows close, run `specify-runtime implement closeout`.

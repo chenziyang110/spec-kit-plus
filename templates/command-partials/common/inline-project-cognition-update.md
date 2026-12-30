@@ -5,7 +5,7 @@ Workflow-owned mutation closeout is not an external map-maintenance handoff and 
 Before mutation closeout, require the supported recovery contract:
 
 ```text
-{{specify-subcmd:specify-runtime api ensure --capabilities cognition.closeout.recovery.v1,cognition.closeout.path-recovery.v1,cognition.worker-delta.v1,cognition.closeout.binding.v1,cognition.scoped-registration.v1 --format json}}
+{{specify-subcmd:specify-runtime api ensure --capabilities cognition.closeout.recovery.v1,cognition.closeout.path-recovery.v1,cognition.closeout.quarantine,cognition.worker-delta.v1,cognition.closeout.binding.v1,cognition.scoped-registration.v1 --format json}}
 ```
 
 Missing capability requires runtime repair or upgrade before closeout.
@@ -232,7 +232,7 @@ An existing intent retains its inspect/repair/replay route. Runtime
 unavailability, unknown owned scope or untrustworthy verification cannot
 produce a closeable fallback.
 
-Greenfield / empty-graph minimum: run the native planner and shared apply with exact owned paths even before the first Git commit. A graph with no business-code coverage is not proof of source readiness. For verified first code, shared apply may publish a native-owner-bound `mark-dirty` receipt (`graph_debt.cause_code=greenfield_baseline_has_project_code`) without an incremental update. Use it only if your own receipt says `allowed_close=true`; retain the first full baseline as explicit graph debt. Item-only bindings, unresolved evidence, and scoped graph registration cannot use this shortcut. If apply returns `baseline_recovery_required` with `current_intent_admitted=false`, recover the reported baseline in `recovery_cwd` through its guarded action and installed profile, then retry the same bounded payload instead of repeating an impossible incremental update. Preserve older intents and follow their inspect/replay actions; never delete runtime state or create a standalone legacy receipt to bypass a terminal binding.
+Greenfield / empty-graph minimum: run the native planner and shared apply with exact owned paths even before the first Git commit. A graph with no business-code coverage is not proof of source readiness. For verified first code, shared apply may publish a native-owner-bound `mark-dirty` receipt (`graph_debt.cause_code=greenfield_baseline_has_project_code`) without an incremental update. Use it only if your own receipt says `allowed_close=true`; retain the first full baseline as explicit graph debt. Item-only bindings, unresolved evidence, and scoped graph registration cannot use this shortcut. If apply returns `baseline_recovery_required` with `current_intent_admitted=false`, recover the reported baseline in `recovery_cwd` through its guarded action and installed profile, then retry the same bounded payload instead of repeating an impossible incremental update. Preserve older intents and follow their inspect/replay actions or guarded quarantine when offered; never delete runtime state or create a standalone legacy receipt to bypass a terminal binding.
 
 ### Durable mutation receipt (all source-changing workflows)
 

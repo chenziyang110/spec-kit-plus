@@ -98,6 +98,11 @@ func inspectCloseoutQueueStatus(paths rt.Paths) map[string]any {
 	if state, _ := inspected.Data["closeout_status"].(string); state != "" {
 		result["head_closeout_status"] = state
 	}
+	for _, key := range []string{"quarantine_argv", "recovery_argv", "recovery_cwd", "recovery_instruction", "cause_code"} {
+		if value, ok := inspected.Data[key]; ok {
+			result[key] = value
+		}
+	}
 	if code == 0 && ((nextAction == "replay_closeout_intent" && inspected.Data["replay_argv"] != nil) ||
 		(nextAction == "resume_closeout_repair" && inspected.Data["repair_argv"] != nil)) {
 		return result

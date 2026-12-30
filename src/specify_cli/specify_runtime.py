@@ -122,6 +122,7 @@ REQUIRED_CAPABILITIES = (
     "cognition.closeout.apply",
     "cognition.closeout.inspect",
     "cognition.closeout.repair",
+    "cognition.closeout.quarantine",
     "cognition.closeout-plan",
     "cognition.closeout.replay",
     "cognition.closeout.recovery.v1",

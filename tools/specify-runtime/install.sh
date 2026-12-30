@@ -97,6 +97,10 @@ if [[ "$handshake" != *'"cognition.closeout.path-recovery.v1"'* ]]; then
   echo "Downloaded binary lacks required cognition closeout path recovery capability" >&2
   exit 1
 fi
+if [[ "$handshake" != *'"cognition.closeout.quarantine"'* ]]; then
+  echo "Downloaded binary lacks required cognition closeout quarantine capability" >&2
+  exit 1
+fi
 if [[ "$handshake" != *'"cognition.worker-delta.v1"'* ]]; then
   echo "Downloaded binary lacks required worker cognition delta capability" >&2
   exit 1

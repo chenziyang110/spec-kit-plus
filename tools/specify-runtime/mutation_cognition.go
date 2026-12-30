@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	rt "github.com/chenziyang110/spec-kit-plus/tools/specify-runtime/internal/runtime"
 	"github.com/chenziyang110/spec-kit-plus/tools/specify-runtime/internal/workflowregistry"
@@ -203,6 +204,10 @@ func recordMutationCognitionReceiptBound(scopeDir, workflow, scopeLabel, resultS
 		UpdateID:     strings.TrimSpace(updateID),
 		RecordedAt:   nowUTCString(),
 	}
+	if canonical == "sp-do" {
+		// A fresh exact Do receipt can follow a quarantine in the same second.
+		receipt.RecordedAt = time.Now().UTC().Format(time.RFC3339Nano)
+	}
 	if err := doPrepareCognitionReceipt(scopeDir, &receipt, doBindings); err != nil {
 		return nil, err
 	}
@@ -300,6 +305,9 @@ func mutationCognitionReceiptGateReason(scopeDir string, receipt *mutationCognit
 	state := normalizeMutationCognitionState(receipt.ResultState)
 	if !mutationCognitionAllowedStates[state] {
 		return false, "non_terminal_result_state"
+	}
+	if blocked, err := quarantineBlocksDoReceipt(scopeDir, receipt); err != nil || blocked {
+		return false, "quarantined_closeout_requires_fresh_do_binding"
 	}
 	bound, err := matchingMutationCloseoutIntent(scopeDir, receipt)
 	if err != nil {

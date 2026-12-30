@@ -111,6 +111,7 @@ jobs:
           grep -q '"artifact.patch-batch"' <<<"$handshake_json"
           grep -q '"workflow.ensure"' <<<"$handshake_json"
           grep -q '"cognition.closeout.path-recovery.v1"' <<<"$handshake_json"
+          grep -q '"cognition.closeout.quarantine"' <<<"$handshake_json"
           grep -q '"e2e.desktop-gui-evidence.v1"' <<<"$handshake_json"
           grep -q '"e2e.final-conclusion.v1"' <<<"$handshake_json"
           bin/specify-runtime-linux-amd64 artifact catalog --format json | grep -q '"quick-status"'

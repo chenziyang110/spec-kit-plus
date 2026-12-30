@@ -58,3 +58,27 @@ func TestCognitionPathRecoveryCapabilityNegotiatesExistingSurface(t *testing.T) 
 		}
 	}
 }
+
+func TestIssue178QuarantineCapabilityNegotiatesRealCommand(t *testing.T) {
+	const capability = "cognition.closeout.quarantine"
+	for _, args := range [][]string{
+		{"api", "ensure", "--capabilities", capability, "--format", "json"},
+		{"api", "show", capability, "--format", "json"},
+		{"cognition", "closeout", "quarantine", "--help"},
+	} {
+		var stdout, stderr bytes.Buffer
+		if code := Run(args, &stdout, &stderr, "test"); code != 0 {
+			t.Fatalf("%v exit=%d stdout=%s stderr=%s", args, code, &stdout, &stderr)
+		}
+		payload := decodeJSONObject(t, stdout.Bytes())
+		if payload["status"] != "ok" {
+			t.Fatalf("unexpected %v result: %#v", args, payload)
+		}
+		if args[1] == "show" {
+			item := requireObject(t, requireObject(t, payload, "data"), "capability")
+			if !strings.Contains(fmt.Sprint(item["command"]), "cognition closeout quarantine]") || !strings.Contains(fmt.Sprint(item["usage"]), "--expected-digest") {
+				t.Fatalf("quarantine capability omitted exact command: %#v", item)
+			}
+		}
+	}
+}

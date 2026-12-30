@@ -37,3 +37,11 @@
   Do not edit or delete intent JSON, fabricate receipts, bypass the queue, or use
   `mark-dirty`; do not rebuild merely because verification was malformed. If no safe
   action is available, name the exact blocker, needed evidence, and resume action.
+- A historical Do with `do_replay_unavailable` may return a digest-bound
+  `quarantine_argv` when its native evidence cannot be recovered. With
+  `cognition.closeout.quarantine`, use that exact command (also for
+  `quarantine_pending`); it preserves the original JSON, graph debt, and Work
+  ownership, not a successful receipt. Never hide a committed or replayable
+  intent. With `current_intent_admitted=false`, no new intent was queued. After
+  recovering the queue, resume the requesting workflow without rerunning its
+  already verified execution.

@@ -173,9 +173,14 @@ func runAPIShow(args []string, stdout io.Writer) int {
 		capability["output_contract"] = "Runtime generates all mechanical fields and terminal owners recheck them; terminal Implement uses joined Work task_ref implement:<feature-id>, not a single packet item. Digests enforce consistency, not process authentication or independent semantic truth; observations do not claim runtime tool execution."
 	case "cognition.closeout.recovery.v1":
 		capability["command"] = []string{"specify-runtime", "cognition", "closeout"}
-		capability["usage"] = "specify-runtime cognition closeout <apply|inspect|repair|replay> --help"
+		capability["usage"] = "specify-runtime cognition closeout <apply|inspect|repair|replay|quarantine> --help"
 		capability["input_contract"] = "shared apply owns the current-update-bound receipt; standalone receipt writes and terminal workflow gates reject an unresolved intent for the same workflow owner and scope under the update lock. Consume exact inspect, digest-bound repair, or replay argv returned by the runtime; never replace a pending intent with a dirty fallback or an old ready receipt."
 		capability["output_contract"] = "a capability check proves supported recovery mechanics, not semantic acceptance or project-wide freshness. Preserve non-repairable partial compatibility when no matching intent exists."
+	case "cognition.closeout.quarantine":
+		capability["usage"] = "specify-runtime cognition closeout quarantine --intent-id <id> --expected-digest <sha256> --reason <text> [--project-root <path>] --format json"
+		capability["side_effect"] = "archives-uncommitted-intent-and-records-scoped-graph-debt"
+		capability["input_contract"] = "Use exact quarantine_argv from read-only inspect for an unreplayable pending Do source binding that cannot be recovered. Recheck the input digest, native scope, bounded paths, journal commit absence and Do-before-cognition lock order; committed or healthy replayable work is refused. Reason must be a bounded sanitized single line."
+		capability["output_contract"] = "Preserves original JSON bytes and digest, records bounded graph debt before removing the pending intent, never accepts the old Do or releases its Work. Quarantine is recoverable and idempotent; retry the requesting workflow, or verify fresh Do evidence before making a new intent."
 	case "cognition.closeout.path-recovery.v1":
 		capability["command"] = []string{"specify-runtime", "cognition", "closeout"}
 		capability["usage"] = "specify-runtime cognition closeout <apply|inspect|replay> --help"

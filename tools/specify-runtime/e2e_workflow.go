@@ -1948,6 +1948,7 @@ func (service *e2eService) envelope(status, summary string, state *e2eState) Env
 		tasks = append(tasks, map[string]any{"id": task.Contract.ID, "stage": task.Contract.Stage, "scope_ids": task.Contract.ScopeIDs, "status": task.Status, "outcome": task.Outcome, "attempt": task.Attempt, "worker_id": task.WorkerID, "validator_id": task.ValidatorID, "depends_on": e2eDependencies(state, task.Contract), "packet": task.Packet, "submission": task.Submission, "review": task.Review, "acceptance": task.Acceptance, "history_count": len(task.History), "reopen_reason": task.ReopenReason})
 	}
 	env.Data = map[string]any{"schema_version": state.SchemaVersion, "run_id": state.RunID, "revision": state.Revision, "mode": state.Mode, "status": state.Status, "product_pass": state.Status == "complete" && !service.hasImmutableDiagnostic(), "scope": state.Scope, "tasks": tasks, "state_ref": service.rootRef + "/state.json"}
+	env.Data["work_task_ref"], env.Data["work_scope_dir"], env.Data["work_agent_id"] = "e2e:"+state.RunID, service.rootRef, state.LeaderID
 	env.ShowArgv = []string{"specify-runtime", "e2e", "status", "--run-id", state.RunID, "--project-root", service.projectRoot, "--format", "json"}
 	if state.Status != "active" {
 		var closeout e2eCloseout

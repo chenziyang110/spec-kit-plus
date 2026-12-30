@@ -1251,7 +1251,10 @@ Conditional gates and follow-up commands:
   commit range before persisting an intent; a passing row cannot hide a failed
   or malformed row. For a stranded older intent, execute `recovery_argv` or
   `specify-runtime cognition closeout inspect --intent-id <id> --format json`,
-  then follow its exact repair or replay argv. Verification-only repair
+  then follow its exact repair, replay, or quarantine argv. An unrecoverable
+  historical uncommitted Do no longer forces every later workflow into a
+  replay loop: quarantine preserves the original and records exact graph
+  debt without claiming success or releasing Work. Verification-only repair
   requires the expected input digest and truthful structured evidence, preserves
   the original input and delta session, and records a crash-recoverable successor
   without submitting graph updates. Exact replay does not require an absent or

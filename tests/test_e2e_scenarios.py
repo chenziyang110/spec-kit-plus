@@ -356,6 +356,13 @@ def test_cli_design_and_trace_exit_codes(book, tmp_path):
         assert run.returncode == 0, run.stderr
         assert json.loads(run.stdout)["claim"] != "passed"
     assert sorted(str(p.relative_to(tmp_path)) for p in tmp_path.rglob("*")) == before
+    # A valid retained scenario book and a real nonpassing trace are distinct:
+    # validity may pass while the execution audit exits 1, as in issue #178.
+    trace["results"][0]["attempts"] = [{"status": "failed", "reason": "Observed readback failure"}]
+    (tmp_path / "trace.json").write_text(json.dumps(trace))
+    assert subprocess.run(prefix + ["check", "book.json", "--root", str(tmp_path)], capture_output=True).returncode == 0
+    audit = subprocess.run(prefix + ["audit", "book.json", "--root", str(tmp_path), "--trace", "trace.json"], capture_output=True, text=True)
+    assert audit.returncode == 1 and json.loads(audit.stdout)["statuses"]["failed"] == 1
     book["scenarios"] = []
     (tmp_path / "book.json").write_text(json.dumps(book))
     assert subprocess.run(prefix + ["check", "book.json", "--root", str(tmp_path)], capture_output=True).returncode == 1

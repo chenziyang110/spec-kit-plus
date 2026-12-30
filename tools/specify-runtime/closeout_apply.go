@@ -156,6 +156,9 @@ func runCognitionCloseoutApplyCLIWithInput(args []string, stdin io.Reader, stdou
 			"category": "agent_evidence_incomplete",
 			"fields":   missingAgentFields,
 		}}
+		if workflow == "sp-e2e" && strings.Contains(strings.Join(missingAgentFields, " "), "verification[result=passed]") {
+			env.Data["verification_recovery"] = "Validate the retained test assets, configuration or scenario book independently with an actual passing check. Keep a failing product execution or trace audit and its real exit code in E2E evidence; represent its audit here as result=recorded, not passed. Seal only fresh passing asset verification; recorded evidence alone never satisfies closeout."
+		}
 		return writeEnvelope(stdout, env)
 	}
 
@@ -232,12 +235,25 @@ func runCognitionCloseoutApplyCLIWithInput(args []string, stdin io.Reader, stdou
 				return err
 			}
 			stablePaths, preflightErr := update.PreflightCloseoutPathChanges(paths, candidateInput)
-			if len(stablePaths) == 0 {
+			if len(stablePaths) == 0 && preflightErr != nil {
 				return preflightErr
 			}
 			pending, err := listCloseoutIntents(paths)
 			if err != nil {
 				return err
+			}
+			// A foreign Do cannot be replayed while holding cognition's lock;
+			// do not enqueue another workflow behind this known stop. Exact
+			// retained intents remain recoverable, including old queue tails.
+			for _, prior := range pending {
+				if prior.Workflow == "sp-do" {
+					if err := requireDoCloseoutReplayOwner(paths, prior, doBinding); err != nil {
+						return &closeoutReplayError{IntentID: prior.ID, Err: err}
+					}
+				}
+			}
+			if len(stablePaths) == 0 {
+				return nil
 			}
 			strict := closeoutPathSet(stablePaths)
 			overlap := false
@@ -580,6 +596,9 @@ func runCognitionCloseoutApplyCLIWithInput(args []string, stdin io.Reader, stdou
 }
 
 func replayStoredCloseoutIntentLocked(runtime *update.LockedRuntime, paths rt.Paths, intent closeoutIntent, lockedDoBinding *DoCognitionBinding) (string, error) {
+	if err := refuseQuarantinedCloseoutIntent(paths, intent.ID); err != nil {
+		return "", err
+	}
 	_, ownerScope, err := resolveCloseoutApplyScope(paths.Root, intent.Scope)
 	if err != nil {
 		return "", err
@@ -591,10 +610,7 @@ func replayStoredCloseoutIntentLocked(runtime *update.LockedRuntime, paths rt.Pa
 		// The cognition lock cannot acquire Do in the opposite order. Only the
 		// exact Do owner already serialized by apply or selected replay may drain
 		// this intent; other workflows retain its recovery record unchanged.
-		if lockedDoBinding == nil || intent.DoBinding == nil || lockedDoBinding.SessionID != intent.DoBinding.SessionID {
-			return "", fmt.Errorf("pending Do cognition requires exact Do owner replay; use closeout inspect and its digest-bound replay")
-		}
-		if err := doCheckCognitionBinding(paths.Root, intent.Scope, intent.DoBinding); err != nil {
+		if err := requireDoCloseoutReplayOwner(paths, intent, lockedDoBinding); err != nil {
 			return "", err
 		}
 	}

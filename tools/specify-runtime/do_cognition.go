@@ -335,6 +335,16 @@ func doCheckCognitionBinding(root, scope string, binding *DoCognitionBinding) er
 	return nil
 }
 
+func requireDoCloseoutReplayOwner(paths rt.Paths, intent closeoutIntent, binding *DoCognitionBinding) error {
+	if err := refuseQuarantinedCloseoutIntent(paths, intent.ID); err != nil {
+		return err
+	}
+	if binding == nil || intent.DoBinding == nil || binding.SessionID != intent.DoBinding.SessionID {
+		return fmt.Errorf("pending Do cognition requires exact Do owner replay; use closeout inspect and its digest-bound replay")
+	}
+	return doCheckCognitionBinding(paths.Root, intent.Scope, intent.DoBinding)
+}
+
 // A ready receipt may be durable just before its intent is removed. Releasing
 // the Do Work in that recovery window would strand the exact owner required by
 // replay. Check the whole exact scope, including a receipt later overwritten by

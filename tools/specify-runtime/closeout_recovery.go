@@ -495,6 +495,20 @@ func runCognitionCloseoutInspectCLI(args []string, stdout io.Writer) int {
 	if !validCloseoutIntentID(id) {
 		return closeoutRecoveryFailure(stdout, paths, id, "invalid_intent_id", fmt.Errorf("an exact intent ID is required"))
 	}
+	quarantine, quarantineErr := loadCloseoutQuarantine(paths, id)
+	if quarantineErr == nil {
+		_, pendingErr := os.Stat(closeoutIntentPath(paths, id))
+		if pendingErr != nil && !os.IsNotExist(pendingErr) {
+			return closeoutRecoveryFailure(stdout, paths, id, "quarantine_state_unknown", pendingErr)
+		}
+		env := NewEnvelope("ok", "closeout quarantine audit")
+		env.Data = closeoutQuarantineResult(paths, quarantine, pendingErr == nil)
+		env.Data["read_only"] = true
+		return writeEnvelope(stdout, env)
+	}
+	if !os.IsNotExist(quarantineErr) {
+		return closeoutRecoveryFailure(stdout, paths, id, "quarantine_record_invalid", quarantineErr)
+	}
 	record, recordErr := loadCloseoutRepair(paths, id)
 	if recordErr == nil {
 		if _, err := os.Stat(closeoutIntentPath(paths, id)); err == nil {
@@ -549,6 +563,14 @@ func runCognitionCloseoutInspectCLI(args []string, stdout io.Writer) int {
 			data["closeout_status"] = "committed_in_prior_generation"
 			data["recommended_next_action"] = "reconcile_committed_intent_through_runtime_maintainer"
 			env := NewEnvelope("ok", "intent already committed before the graph generation changed; replay is forbidden")
+			env.Data = data
+			return writeEnvelope(stdout, env)
+		}
+	}
+	if intent.Workflow == "sp-do" {
+		if problem := inspectDoCloseoutReplay(paths, intent); problem.Cause != "" {
+			addDoCloseoutReplayProblem(paths, intent, problem, data)
+			env := NewEnvelope("ok", "native Do closeout cannot currently be replayed")
 			env.Data = data
 			return writeEnvelope(stdout, env)
 		}
@@ -697,6 +719,9 @@ func runCognitionCloseoutRepairCLIWithInput(args []string, stdin io.Reader, stdo
 	var record closeoutRepairRecord
 	err = update.WithLockedRuntime(paths, func(_ *update.LockedRuntime) error {
 		var err error
+		if err := refuseQuarantinedCloseoutIntent(paths, id); err != nil {
+			return err
+		}
 		record, err = loadCloseoutRepair(paths, id)
 		if err == nil {
 			if record.Original.InputDigest != expected {
@@ -841,6 +866,11 @@ func replaySelectedCloseoutIntent(paths rt.Paths, args []string, stdout io.Write
 	scopeDir := firstNonEmpty(optionValue(args, "--scope-dir", ""), optionValue(args, "--feature-dir", ""), optionValue(args, "--workspace", ""))
 	if id != "" && (!validCloseoutIntentID(id) || len(expected) != 64) {
 		return closeoutRecoveryFailure(stdout, paths, id, "invalid_replay_binding", fmt.Errorf("exact --intent-id and --expected-digest are required"))
+	}
+	if id != "" {
+		if err := refuseQuarantinedCloseoutIntent(paths, id); err != nil {
+			return closeoutRecoveryFailure(stdout, paths, id, "replay_blocked", err)
+		}
 	}
 	releaseDo, err := doBeginCognitionReplay(paths, id, expected, scopeDir)
 	if err != nil {

@@ -25,4 +25,9 @@ a truthful `change_summary` with its `complete_input` and run its
 when Learning is warranted. Complete and finish revalidate the receipt and
 live evidence. On older runtimes, read `do next` for the current input.
 
+Quarantine of an unrecoverable historical intent does not complete this Do.
+If its owner can be safely recovered, verify current source and plan a new
+closeout with the returned `fresh_do_closeout_reason`; never reuse the archived
+digest as a success or repeat passed external effects.
+
 {{spec-kit-include: ../../command-partials/common/inline-project-cognition-update.md}}

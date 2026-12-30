@@ -27,6 +27,14 @@ change the disposition merely to unblock it, or rebuild the map.
    needed checks or recover trustworthy evidence first. Do not execute a new
    repair with empty stdin. Only an already journaled repair may resume without
    resupplying evidence when runtime permits it.
+   If an older Do has `closeout_status=do_replay_unavailable`, try safe
+   native owner recovery when applicable. If the original source proof cannot
+   be recovered, execute the returned digest-bound `quarantine_argv` (capability
+   `cognition.closeout.quarantine`), including after `quarantine_pending`.
+   This preserves the original bytes and exact graph debt, never closes the
+   Do or releases its Work. Committed or replayable intents cannot be discarded.
+   With `current_intent_admitted=false`, the requesting work has not queued
+   another intent. Retry that closeout after recovery, not the old execution.
 3. Repair only replaces defective verification on an uncommitted intent through
    a runtime-archived, digest-bound successor; it preserves other payload
    semantics, scope, paths, and delta content. `closeout_status=intent_repaired`
@@ -36,7 +44,7 @@ change the disposition merely to unblock it, or rebuild the map.
    If supplied, a scope must match the intent. Legacy scope replay remains only
    for a matching blocked receipt. Inspect again after digest drift; never
    substitute a new digest without checking the new state.
-4. After the older intent is replayed, resume the original closeout
+4. After the older intent is replayed or safely quarantined, resume the original closeout
    and verify its own allowed receipt. Do not edit or delete intent JSON,
    fabricate a receipt, bypass the queue, or downgrade it to `mark-dirty`;
    do not rebuild merely because verification was malformed. If no safe action

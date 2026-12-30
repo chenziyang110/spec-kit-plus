@@ -304,6 +304,12 @@ Read the bounded input contracts instead of inventing state JSON:
    Initialize once with `e2e init --run-id <run> --leader-id <native-session-id>
    --input-json <object|@path|-> --format json`; never reset an existing run to
    erase unfinished work. Explicit planning-only mode is `planning`.
+   Choose the run ID before Work registration: use `work begin --task-ref
+   e2e:<run-id>` with `--agent-id` equal to the E2E leader ID. Claim the exact
+   `.planning/e2e/<run-id>` directory and intended asset paths before writes.
+   Init/status return `work_task_ref`, `work_scope_dir`, and `work_agent_id`
+   for the owning Work. Do not create a second Work on resume: legacy generic
+   Work can bind only through its exact confirmed run claim and matching leader.
 2. Read `e2e status --run-id <run> --view compact --format json` on resume and before selecting
    a next task. Use returned page and full-view argv to account for the complete
    scope, task and acceptance-row denominators; a page is not the whole run.
@@ -465,7 +471,8 @@ must be covered; selecting a browser or writing test scripts comes later.
    silently invoke another workflow. Runtime help/discovery is authoritative:
    use the supported `specify-runtime e2e` owner; never invent `specify e2e` or
    an `execution announce` E2E enum. Use the bootstrap's **other modifying workflows** Work Board route;
-   unsupported runtime/cognition tokens are capability gaps, not permission to
+   the Work task reference is `e2e:<run-id>`, not a stage name or arbitrary label.
+   Unsupported runtime/cognition tokens are capability gaps, not permission to
    impersonate another workflow or hand-write runtime state.
 5. Use isolated test accounts/data, deterministic setup, per-worker namespaces,
    reset/cleanup, service readiness and actual build/OS/device/entrypoint notes.
@@ -1082,6 +1089,17 @@ current check at mutation closeout and E2E close, and preserve the original E2E
 task/review/leader acceptance chain. An accepted failure report does not become a
 passing execution prerequisite. Read-only runs, traces and disposable reports
 need no fabricated source binding.
+
+For a failed/blocked execution, keep its actual outcome, nonzero exit and trace
+in the E2E task/report evidence. The closeout is of retained test assets, not a
+claim that product tests passed. Seal only fresh passing checks of those assets
+(for example, a valid scenario book or harness configuration). In the cognition
+apply verification input, include the actual passing asset check with
+`result=passed` and the nonpassing execution audit, if relevant, with
+`result=recorded` and its trace reference/observed exit. A recorded audit alone
+cannot satisfy the passing prerequisite. If asset validation fails, repair the
+asset or keep the mutation closeout blocked; never mark a failed check passed.
+An accepted failed execution can still close with `e2e close --outcome failed`.
 
 When this invocation changes retained test assets, harness configuration or
 behavior-bearing test documentation, apply the shared closeout below using only

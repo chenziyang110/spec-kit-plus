@@ -89,6 +89,9 @@ func ensureCloseoutIntentWithAdmission(paths rt.Paths, workflow string, scope st
 	}
 	digest := storedCloseoutIntentDigest(intent)
 	intent.ID, intent.InputDigest = "intent-"+digest[:24], digest
+	if err := refuseQuarantinedCloseoutIntent(paths, intent.ID); err != nil {
+		return closeoutIntent{}, "", false, &closeoutReplayError{IntentID: intent.ID, Err: err}
+	}
 	path := closeoutIntentPath(paths, intent.ID)
 	if raw, err := os.ReadFile(path); err == nil {
 		var existing closeoutIntent

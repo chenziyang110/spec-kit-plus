@@ -12,6 +12,13 @@ Work Board route. `specify-runtime e2e` owns verified task handoffs; do not add
 an execution Activity enum. Use supported help/discovery; do not impersonate a different workflow when a token
 is unsupported. Read `references/blocker-resolution.md` at blocked boundaries.
 
+Choose the run ID before registration. Use `work begin --task-ref e2e:<run-id>`
+and the same `--agent-id` as the E2E leader; claim `.planning/e2e/<run-id>`
+and intended test asset paths before writes. Init/status return
+`work_task_ref`, `work_scope_dir`, and `work_agent_id` for resume. An existing
+legacy generic Work can bind through its exact confirmed run claim and recorded
+leader; reuse it, never relabel a different owner or create a second Work.
+
 Every user-facing exit, including a pause, planning-only run, failed or blocked
 attempt, unavailable runtime, or final cleanup, must deliver the four-section
 Stage 7 conclusion below. If execution/closeout is not yet accepted, identify
@@ -817,6 +824,15 @@ before final verification of those retained assets; seal it with fresh
 observations and consume its current check at mutation closeout and E2E close.
 Preserve the native independent-review/leader acceptance chain and the distinction
 between an accepted failure report and a passing execution prerequisite.
+
+When execution fails, leave its failure, original nonzero exit and trace in the
+E2E evidence and report. Seal fresh passing checks of retained **asset validity**,
+not the failed product execution. In the apply verification input use
+`result=passed` for the actual passing asset check and `result=recorded` for the
+nonpassing execution audit with the actual exit/trace. Recorded evidence does
+not satisfy passing verification. If asset validity itself fails, keep
+closeout blocked rather than invent a pass. A verified failure report may use
+`e2e close --outcome failed`.
 
 Use the plan already obtained. Fill only the returned
 semantic/disposition and passing verification fields, then execute structured

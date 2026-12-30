@@ -109,7 +109,12 @@ alias rows. New contradictory paths are rejected before publishing a pending
 intent. Strict overlapping path constraints settle older intents before new
 admission. Project-wide status/doctor expose the closeout queue separately from
 graph readiness. `closeout inspect` is the
-read-only recovery entrypoint; exact `repair` replaces verification only on an
+read-only recovery entrypoint; it diagnoses native Do binding/Work failures
+before offering replay. An unreplayable uncommitted Do with verified exact
+path scope can be quarantined using the returned digest-bound command. The
+runtime retains the original bytes and scoped graph debt without closing the
+Do or releasing Work, and rejects new intents behind a known foreign Do stop
+before admission. Exact `repair` replaces verification only on an
 uncommitted original intent and requires its expected digest. An immutable
 original/successor repair record makes publication recoverable across crashes;
 the original payload and delta content are preserved. Exact `replay` uses the

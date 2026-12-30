@@ -131,6 +131,38 @@ binary or old markdown DONE mark cannot grant E2E acceptance.
 | `e2e reopen` | Record drift or counterevidence, retain old attempts/reviews, and invalidate the affected producer and all descendants. |
 | `e2e close` | Recheck all required scopes/stages, the entire evidence chain and independently accepted Stage 7 conclusions before a scoped result. Planning completion, a complete failure report and product execution success are distinct. |
 
+### Work ownership and retained asset closeout
+
+Choose the run ID before the first Work registration. Use
+`work begin --task-ref e2e:<run-id> --agent-id <same leader-id>` and claim the
+exact `.planning/e2e/<run-id>` directory plus the intended retained test assets
+before writes. `e2e init` and `e2e status` return `work_task_ref`,
+`work_scope_dir` and `work_agent_id` to reuse that owner. They do not create a
+second Work. An existing legacy generic Work with a missing or noncanonical
+task reference can still bind when its confirmed native run claim is exact
+and its agent matches the recorded leader. A different explicit workflow/run,
+ambiguous run claim or unowned source is not eligible; inspect the actual Work
+and restore the proper ownership through the Work Board.
+
+When retaining changed test assets, run and seal fresh asset validity checks
+(e.g., `e2e_scenarios.py check`). A failed product execution audit must stay
+failed in its E2E task and report, including its real exit code and raw trace.
+In a cognition closeout apply verification array, use the distinction below
+with the actual commands and artifact references:
+
+```json
+[
+  {"command":"<passing test asset validation command>","result":"passed"},
+  {"command":"<observed execution trace audit, exit 1>","result":"recorded","artifact":"<trace reference>"}
+]
+```
+
+The recorded audit is never passing verification. A failed retained-asset
+validation must still block clean mutation closeout; do not force a pass.
+An honestly verified failed execution report may subsequently close with
+`e2e close --outcome failed`. Read-only execution and disposable traces alone
+do not require a mutation closeout.
+
 ### Final conclusion (Stage 7)
 
 Every final user-facing reply and the top of the Stage 7 report include these

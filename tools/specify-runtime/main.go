@@ -880,7 +880,7 @@ func resolveValidateSpecFeatureDir(args []string) (string, error) {
 func runCognition(args []string, stdout, stderr io.Writer, cliVersion string) int {
 	if len(args) > 0 && strings.EqualFold(args[0], "closeout") && (len(args) == 1 || args[1] == "--help" || args[1] == "-h") {
 		env := NewEnvelope("ok", "project cognition closeout usage")
-		env.Data["usage"] = "specify-runtime cognition closeout <binding begin|seal|check|apply|inspect|repair|replay> [options]"
+		env.Data["usage"] = "specify-runtime cognition closeout <binding begin|seal|check|apply|inspect|repair|replay|quarantine> [options]"
 		env.Data["binding_capability"] = "cognition.closeout.binding.v1"
 		return writeEnvelope(stdout, env)
 	}
@@ -892,6 +892,9 @@ func runCognition(args []string, stdout, stderr io.Writer, cliVersion string) in
 	}
 	if len(args) >= 2 && strings.EqualFold(args[0], "closeout") && strings.EqualFold(args[1], "repair") {
 		return runCognitionCloseoutRepairCLI(args[2:], stdout)
+	}
+	if len(args) >= 2 && strings.EqualFold(args[0], "closeout") && strings.EqualFold(args[1], "quarantine") {
+		return runCognitionCloseoutQuarantineCLI(args[2:], stdout)
 	}
 	if len(args) > 0 && strings.EqualFold(strings.TrimSpace(args[0]), "identity-repair") {
 		return runCognitionIdentityRepairCLI(args[1:], stdout)
@@ -1758,6 +1761,7 @@ func defaultCapabilities() []string {
 		"cognition.closeout.apply",
 		"cognition.closeout.inspect",
 		"cognition.closeout.repair",
+		"cognition.closeout.quarantine",
 		"cognition.closeout.replay",
 		"cognition.closeout.recovery.v1",
 		"cognition.closeout.path-recovery.v1",
@@ -2355,6 +2359,8 @@ func capabilitySummary(id string) string {
 		return "Inspect exact pending closeout intents and their recovery routes without changing state."
 	case "cognition.closeout.repair":
 		return "Repair verification on an uncommitted intent with digest checks, preserved input, and a durable replacement."
+	case "cognition.closeout.quarantine":
+		return "Archive an unreplayable uncommitted Do intent with exact digest and scoped graph debt, without closing the original Do."
 	case "cognition.closeout":
 		return "Operate the shared project-cognition closeout namespace, including digest-bound replay."
 	case "cognition.closeout.replay":

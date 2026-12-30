@@ -84,7 +84,7 @@ jobs:
           GIT_CONFIG_VALUE_1: "0"
         run: >-
           go test -count=1 . ./internal/cli ./internal/specvalidate
-          -run '^(TestProactive|TestAdmissionDoesNotQueue|TestCloseoutBaselineRecoveryArgv|TestBoundNativeActivityGreenfieldDebt|TestLegacyGreenfieldExactDebtReplay|TestLegacyCommittedGreenfieldWithoutNativeProof|TestBoundDoGreenfieldDebt|TestGreenfieldQuickRequiresJoinedOwner|TestSourceEvidenceProjectRootAlias|TestDoPrepareDeclaredFileArguments|TestDoPrepareArtifactPathExceptionPreservesSafetyRules|TestIssue173LegacyQueueReplaysAdoptionInOrder|TestIssue174JoinedImplementGreenfieldCloseout|TestIssue174RuntimeArgvSelectsCrossProjectRuntime|TestIssue175|TestReviewPrepareValidateAndCloseout|TestAcceptPrepareValidateCloseoutAndRouteRepair)'
+          -run '^(TestProactive|TestAdmissionDoesNotQueue|TestCloseoutBaselineRecoveryArgv|TestBoundNativeActivityGreenfieldDebt|TestLegacyGreenfieldExactDebtReplay|TestLegacyCommittedGreenfieldWithoutNativeProof|TestBoundDoGreenfieldDebt|TestGreenfieldQuickRequiresJoinedOwner|TestSourceEvidenceProjectRootAlias|TestDoPrepareDeclaredFileArguments|TestDoPrepareArtifactPathExceptionPreservesSafetyRules|TestIssue173LegacyQueueReplaysAdoptionInOrder|TestIssue174JoinedImplementGreenfieldCloseout|TestIssue174RuntimeArgvSelectsCrossProjectRuntime|TestIssue175|TestIssue178|TestReviewPrepareValidateAndCloseout|TestAcceptPrepareValidateCloseoutAndRouteRepair)'
       - name: Install test dependencies
         run: uv sync --extra test
       - name: Check new install, in-place upgrade and native hooks

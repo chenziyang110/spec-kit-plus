@@ -9,7 +9,7 @@ still greenfield/empty is invalid; record `no_op` or `mark-dirty` with reason,
 then attempt a real update on the next mutation.
 
 Before mutation closeout, require
-`{{specify-subcmd:specify-runtime api ensure --capabilities cognition.closeout.recovery.v1,cognition.closeout.path-recovery.v1,cognition.worker-delta.v1,cognition.closeout.binding.v1,cognition.scoped-registration.v1 --format json}}`.
+`{{specify-subcmd:specify-runtime api ensure --capabilities cognition.closeout.recovery.v1,cognition.closeout.path-recovery.v1,cognition.closeout.quarantine,cognition.worker-delta.v1,cognition.closeout.binding.v1,cognition.scoped-registration.v1 --format json}}`.
 A missing capability requires runtime repair or upgrade before closeout.
 For non-Do source changes, after accepted joins call the planner before beginning
 a binding or running the existing final verification. Do calls the planner at
@@ -222,7 +222,14 @@ defective verification of an uncommitted intent, archives the original, and
 creates a digest-bound successor preserving other semantics, scope, paths, and
 delta content. `intent_repaired` is not readiness: follow returned
 `replacement_intent_id`, `replacement_input_digest`, and `replay_argv`.
-Exact replay uses `cognition closeout replay --intent-id <ID> --expected-digest
+For `do_replay_unavailable`, recover its exact Do owner if possible. If the
+old source proof cannot be recovered, execute the returned digest-bound
+`quarantine_argv` (also for `quarantine_pending`). It retains the original
+input and scoped graph debt, not a success receipt or released Work. Replayable
+or committed intents cannot be discarded. Do not endlessly retry replay.
+`current_intent_admitted=false` means the new work did not enqueue another
+intent. After safe recovery/quarantine resume the requesting closeout and its
+own verification. Exact replay uses `cognition closeout replay --intent-id <ID> --expected-digest
 <SHA256>`; any supplied scope must match. Legacy scope replay requires its
 matching blocked receipt. Reinspect on digest drift. After replay, resume the
 original closeout and verify its own allowed receipt. Do not edit or delete intent JSON,

@@ -94,9 +94,11 @@ func e2eCapabilityDescriptor(id string) (map[string]any, bool) {
 		usage += " --leader-id <id> --input-json <object|@path|->"
 		inputSchema = "e2e-plan-input"
 		contract += " Freeze every requested target/operation and all seven stage task placeholders; future output files need not exist. Scope, task IDs and acceptance criteria cannot be silently removed. Declare desktop GUI targets with scope.surface=desktop_gui (canonical desktop target names remain protected even without this field)."
+		contract += " Choose the run ID before Work registration: work begin --task-ref e2e:<run-id> --agent-id <same leader-id>; claim the exact .planning/e2e/<run-id> and owned test asset paths before writes. init and status return work_task_ref, work_scope_dir and work_agent_id; they do not create another Work."
 	case "status":
 		sideEffect = "read-only"
 		contract += " Revalidate snapshot, source, output and evidence byte bindings; return the full denominator, unresolved tasks and stale descendants. Status does not mutate stale state. Fresh blocked/reported closeouts return an evidence-backed reopen action for the earliest unresolved or nonpassing stage; passing closeouts have no ordinary next action."
+		contract += " Reuse the exact existing Work identified by work_task_ref and work_scope_dir, not a replacement owner. A generic legacy Work can bind this run only when the exact native run claim and recorded leader agree."
 	case "task-show":
 		sideEffect = "read-only"
 		usage += " --task-id <id>"
@@ -128,6 +130,7 @@ func e2eCapabilityDescriptor(id string) (map[string]any, bool) {
 	case "close":
 		usage += " --leader-id <id> --outcome <pass|failed|blocked>"
 		contract += " Recheck the complete reachable evidence chain, original raw artifact archives including failure history, and every requested scope/stage. Planning completion never claims product execution. Failure reports are reported, not a passing completed run; unresolved mandatory work remains blocked. Require independently accepted Stage 7 conclusions before a new close and return runtime-owned data.final_conclusion. Refuse legacy active Stage 7 reports without the conclusion with a report-only reopen route; existing closed receipts remain readable. Closed runs reject ordinary task/review/accept actions until evidence-backed leader reopen; existing source-drift invalidation and additive scope recovery remain available."
+		contract += " If retained test assets changed, seal fresh passing asset validity checks; for cognition closeout apply record the real nonpassing execution audit as result=recorded (retain its original exit code and failed evidence in E2E) alongside result=passed for actual asset validation. A recorded audit alone never satisfies passing verification; do not relabel an execution failure as passed."
 	}
 	out := map[string]any{"id": id, "summary": "Verified E2E dependency handoff: " + action, "usage": usage, "side_effect": sideEffect, "input_contract": contract}
 	if inputSchema != "" {

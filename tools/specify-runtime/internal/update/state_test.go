@@ -569,7 +569,7 @@ func TestRunUpdateClearsCoveredDirtyDebtDespiteDifferentReason(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if status.Dirty || len(status.DirtyDebts) != 0 || len(status.DirtyReasons) != 0 || len(status.DirtyScopePaths) != 0 {
+	if status.Dirty || len(status.DirtyDebts) != 0 || len(status.DirtyReasons) != 0 || len(status.DirtyScopePaths) != 0 || len(status.StalePaths) != 0 || len(status.StaleReasons) != 0 {
 		t.Fatalf("status = %#v, want covered path debt removed", status)
 	}
 }
@@ -613,6 +613,38 @@ func TestRunUpdateClearsMultiPathDirtyDebtAcrossSeparateUpdates(t *testing.T) {
 	})
 	if err != nil || second.ResultState != ResultReady {
 		t.Fatalf("second = %#v err=%v, want final debt cleared", second, err)
+	}
+	status, err = rt.ReadStatus(paths)
+	if err != nil || len(status.DirtyDebts) != 0 || len(status.DirtyScopePaths) != 0 || len(status.StalePaths) != 0 || len(status.StaleReasons) != 0 {
+		t.Fatalf("fully covered multi-path debt left projection entries: %#v err=%v", status, err)
+	}
+}
+
+func TestResolvedDirtyDebtReasonProjectionPreservesOtherDebtAndProofGate(t *testing.T) {
+	debt := func(kind, reason string, paths ...string) rt.DebtRecord {
+		return rt.DebtRecord{Kind: kind, Reason: reason, Paths: paths}
+	}
+	before := []rt.DebtRecord{
+		debt("mark_dirty", "resolved", "a"),
+		debt("partial_refresh", "shared", "b"),
+		debt("mark_dirty", "shared", "c"),
+		debt("mark_dirty", "closeout-source-binding-changed", "proof"),
+		debt("legacy_dirty", "legacy", "old"),
+	}
+	left := clearCoveredDirtyDebts(before, []string{"a", "b", "proof", "old"})
+	if got := resolvedDirtyDebtReasons(before, left); !reflect.DeepEqual(got, []string{"resolved"}) {
+		t.Fatalf("resolved reasons = %#v, want only the exhausted ordinary typed debt", got)
+	}
+	if got := resolvedDirtyDebtReasons(left, nil); !reflect.DeepEqual(got, []string{"shared"}) {
+		t.Fatalf("resolved reasons = %#v, want reason cleared only after remaining path debt was covered", got)
+	}
+	status := rt.Status{GraphReady: true, Dirty: true,
+		DirtyDebts: before, StalePaths: []string{"a", "b", "c", "proof", "old"},
+		StaleReasons: []string{"resolved", "shared", "closeout-source-binding-changed", "legacy", "unbound-unknown"},
+	}
+	got := applyResultState(status, ResultReady, ResultReady, "upd", status.StalePaths, "different-update", nil)
+	if !reflect.DeepEqual(got.StaleReasons, []string{"closeout-source-binding-changed", "legacy", "unbound-unknown"}) {
+		t.Fatalf("covered ordinary typed debt hid unrelated or proof debt: %#v", got.StaleReasons)
 	}
 }
 

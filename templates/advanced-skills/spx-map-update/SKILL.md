@@ -35,7 +35,9 @@ but it must not enter graph-changing `changed_paths` or create graph records.
 Legacy or free-text verification is `result=recorded` audit evidence only;
 clean closeout requires structured verification with exact `result=passed`.
 
-Follow the shared apply gate in `references/project-cognition.md`. Read
+Follow the shared apply gate in `references/project-cognition.md`. For an older
+blocked intent, read `references/project-cognition-closeout.md` and follow
+its exact recovery route, including Do quarantine when offered. Read
 `scope_result_state` separately from project-wide `result_state`. When scope
 and global results are `ready|no_op`, it internally
 runs `{{specify-subcmd:specify-runtime cognition validate-build --format json}}`

@@ -1678,6 +1678,8 @@ func applyResultState(status rt.Status, scopeResultState string, resultState str
 	status.LastRefreshChangedFilesBasis = append([]string{}, changedPaths...)
 	switch resultState {
 	case ResultReady:
+		remaining := clearCoveredDirtyDebts(status.DirtyDebts, changedPaths)
+		resolvedReasons := append([]string{reason}, resolvedDirtyDebtReasons(status.DirtyDebts, remaining)...)
 		status.Status = rt.PendingFinalizationStatus
 		status.Freshness = rt.PartialRefreshFreshness
 		status.Readiness = rt.BlockedReadiness
@@ -1690,7 +1692,7 @@ func applyResultState(status rt.Status, scopeResultState string, resultState str
 		status.DirtyScopePaths = []string{}
 		status.DirtyDebts = []rt.DebtRecord{}
 		status.StalePaths = subtractStrings(status.StalePaths, changedPaths)
-		status.StaleReasons = subtractStrings(status.StaleReasons, []string{reason})
+		status.StaleReasons = subtractStrings(status.StaleReasons, resolvedReasons)
 	case ResultNoOp:
 		status.Status = rt.PendingFinalizationStatus
 		status.Freshness = rt.PartialRefreshFreshness
@@ -1703,11 +1705,13 @@ func applyResultState(status rt.Status, scopeResultState string, resultState str
 		status.RecommendedNextAction = "review_project_cognition_update"
 		status.Dirty = true
 		if scopeResultState == ResultReady || scopeResultState == ResultNoOp {
-			status.DirtyDebts = clearCoveredDirtyDebts(status.DirtyDebts, changedPaths)
+			remaining := clearCoveredDirtyDebts(status.DirtyDebts, changedPaths)
+			resolvedReasons := append([]string{reason}, resolvedDirtyDebtReasons(status.DirtyDebts, remaining)...)
+			status.DirtyDebts = remaining
 			status.StalePaths = subtractStrings(status.StalePaths, changedPaths)
-			status.StaleReasons = subtractStrings(status.StaleReasons, []string{reason})
+			status.StaleReasons = subtractStrings(status.StaleReasons, resolvedReasons)
 			status.DirtyScopePaths = subtractStrings(status.DirtyScopePaths, changedPaths)
-			status.DirtyReasons = subtractStrings(status.DirtyReasons, []string{reason})
+			status.DirtyReasons = subtractStrings(status.DirtyReasons, resolvedReasons)
 			rt.ProjectDirtyDebts(&status)
 		} else {
 			status.DirtyDebts = appendDirtyDebt(status.DirtyDebts, rt.DebtRecord{
@@ -1792,6 +1796,33 @@ func clearCoveredDirtyDebts(values []rt.DebtRecord, changedPaths []string) []rt.
 		}
 	}
 	return out
+}
+
+// The legacy reason arrays also project typed path debt. Consuming a debt
+// through verified path coverage must remove its reason, not just its paths.
+// Keep reasons still used by other debt and those requiring specialized
+// recovery (or lacking an ordinary typed provenance).
+func resolvedDirtyDebtReasons(before, remaining []rt.DebtRecord) []string {
+	projectionReason := func(debt rt.DebtRecord) string {
+		if reason := strings.TrimSpace(debt.Reason); reason != "" {
+			return reason
+		}
+		return strings.TrimSpace(debt.Kind)
+	}
+	kept := []string{"closeout-source-binding-changed"}
+	for _, debt := range remaining {
+		kept = append(kept, projectionReason(debt))
+	}
+	candidates := []string{}
+	for _, debt := range before {
+		reason := projectionReason(debt)
+		if debt.Kind == "mark_dirty" || debt.Kind == "partial_refresh" {
+			candidates = append(candidates, reason)
+		} else {
+			kept = append(kept, reason)
+		}
+	}
+	return subtractStrings(candidates, kept)
 }
 
 func boundaryOutcome(result *boundary.Result) string {

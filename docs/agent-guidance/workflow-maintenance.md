@@ -159,7 +159,11 @@ this historical note as a permanent or current status assertion.
   pending and blocked owners in project-wide status/doctor without claiming
   that graph readiness proves queue completion.
   Recover older invalid verification through runtime-owned
-  `cognition closeout inspect` and its exact digest-bound repair/replay argv;
+  `cognition closeout inspect` and its exact digest-bound repair/replay argv.
+  When a stale native Do cannot replay, its exact uncommitted input may be
+  quarantined by the runtime, preserving original bytes and scoped graph debt
+  without releasing Work or creating a passing receipt. Do not enqueue new
+  owners behind a known foreign Do stop;
   never edit/delete pending intent JSON, fabricate passing evidence, or rebuild
   a usable map merely to bypass a bad input. A verification repair is not graph
   readiness, and already committed intents must not be resubmitted after a

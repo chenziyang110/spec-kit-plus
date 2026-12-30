@@ -174,6 +174,18 @@ Inspect the exact scope, workflow, state, `input_digest`, verification problems,
 and returned action. If inspect directly offers `replay_argv`, execute it
 unchanged; that intent does not require repair or replacement fields.
 Execute an applicable returned `repair_argv` unchanged.
+If inspect reports `do_replay_unavailable`, it checks the original Do binding
+before offering replay. Recover the native Work/session where feasible. If the
+source proof is no longer recoverable, and inspect returns `quarantine_argv`,
+execute that exact command using runtime capability
+`cognition.closeout.quarantine`. It retains the exact original JSON and
+digest under `.specify/runtime/receipts/cognition-closeout-quarantine/`,
+records scoped graph debt and removes only the uncommitted intent. It never
+marks the old Do complete, releases Work ownership, or discards a committed
+or healthy replayable input. If interrupted after the decision, inspect
+reports `quarantine_pending` and returns its exact resume command. Resume the
+requesting closeout afterward; remaining graph debt can be refreshed with
+normal scoped verification.
 A new repair uses
 `cognition closeout repair --intent-id <ID> --expected-digest <input_digest>
 --verification-json - --format json`. Write a complete JSON array of real

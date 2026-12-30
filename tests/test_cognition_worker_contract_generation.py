@@ -39,4 +39,9 @@ def test_installed_worker_and_e2e_contracts_keep_versioned_runtime_handoff(
     assert "cognition.worker-delta.v1" in e2e_text
     assert "spec-kit-cognition-delta-v1" in e2e_text
     assert "passing prerequisite" in e2e_text or "nonpassing" in e2e_text
+    compact = " ".join(e2e_text.split())
+    assert "work begin --task-ref e2e:<run-id>" in compact
+    assert "work_task_ref" in compact and ".planning/e2e/<run-id>" in compact
+    assert "result=recorded" in compact and "result=passed" in compact
+    assert "e2e close --outcome failed" in compact
     assert "{{specify-subcmd:" not in e2e_text

@@ -145,6 +145,9 @@ try {
     if ($handshakePayload.data.capability_ids -notcontains "cognition.closeout.path-recovery.v1") {
         throw "Downloaded binary lacks required cognition closeout path recovery capability"
     }
+    if ($handshakePayload.data.capability_ids -notcontains "cognition.closeout.quarantine") {
+        throw "Downloaded binary lacks required cognition closeout quarantine capability"
+    }
     if ($handshakePayload.data.capability_ids -notcontains "cognition.worker-delta.v1") {
         throw "Downloaded binary lacks required worker cognition delta capability"
     }

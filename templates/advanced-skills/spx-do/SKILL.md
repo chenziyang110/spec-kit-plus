@@ -120,7 +120,10 @@ when the current operation already has that actual runtime-owned identity.
 Fill the planner's agent-owned evidence/disposition fields from current checks,
 then execute its structured `apply_argv`; shared apply owns update, validation,
 eligible finalization, and the bound receipt. Follow the shared intent inspection,
-repair, and exact replay contract on interruption. Clean completion requires
+repair, exact replay, or guarded quarantine contract on interruption. Quarantine
+never closes this Do; if its proof is later recovered, verify current source and
+prepare a fresh closeout with the returned `fresh_do_closeout_reason`.
+Clean completion requires
 the receipt-bound finalizer to succeed when globally eligible; preserve a
 truthful `scope_ready` receipt with unrelated global debt otherwise. Never stamp
 a second receipt, construct direct updates, or treat an entry map status as
